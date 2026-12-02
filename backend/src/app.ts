@@ -85,6 +85,19 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
   if (options.field) {
     const field=options.field
     const pagination=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),offset:z.coerce.number().int().min(0).max(100000).default(0)}).strict()
+    if(field.managementCatalog) app.get('/api/v1/management/catalog/:resource',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const profile=await options.auth.session(digest)
+      if(!profile) return reply.code(401).send({error:'Sesión no válida'})
+      const resource=z.object({resource:z.enum(['country_profiles','entities','user_profiles','forms','entity_municipalities','professional_assignments','form_assignments'])}).strict().safeParse(request.params)
+      const page=pagination.safeParse(request.query)
+      if(!resource.success||!page.success) return reply.code(400).send({error:'Consulta de catálogo no válida'})
+      if(resource.data.resource!=='country_profiles'&&(profile.role!=='admin'||profile.entityId!==null)) return reply.code(403).send({error:'Acceso denegado'})
+      const items=await field.managementCatalog!(digest,resource.data.resource,page.data.limit,page.data.offset)
+      return items===null?reply.code(403).send({error:'Acceso denegado'}):{items,limit:page.data.limit,offset:page.data.offset}
+    })
     app.get('/api/v1/field/forms',async (request,reply)=>{
       const token=request.cookies[cookieName]
       if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})

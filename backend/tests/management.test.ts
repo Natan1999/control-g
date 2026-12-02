@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createApp } from '../src/app.js'
+import { hashToken, type AuthRepository, type Profile } from '../src/auth.js'
+
+test('management catalog requires a valid role, restricts resource names and page size',async t=>{
+  const adminToken='A'.repeat(43), fieldToken='B'.repeat(43)
+  const admin:Profile={id:'admin',email:'admin@example.test',fullName:'Fixture admin',role:'admin',entityId:null}
+  const field:Profile={id:'field',email:'field@example.test',fullName:'Fixture field',role:'professional',entityId:'tenant'}
+  const auth:AuthRepository={account:async()=>null,createSession:async()=>{},verifyMfa:async()=>false,revokeSession:async()=>{},ready:async()=>true,session:async digest=>digest.equals(hashToken(adminToken))?admin:digest.equals(hashToken(fieldToken))?field:null}
+  const calls:unknown[][]=[]
+  const app=await createApp({auth,production:true,origin:'https://controlg.example.test',field:{assignedForms:async()=>[],managementCatalog:async(digest,resource,limit,offset)=>{
+    calls.push([digest,resource,limit,offset]); return [{id:'synthetic'}]
+  }}})
+  t.after(()=>app.close())
+  const get=(resource:string,token?:string,query='')=>app.inject({method:'GET',url:`/api/v1/management/catalog/${resource}${query}`,headers:token?{cookie:`__Host-cg_session=${token}`}:{}})
+  assert.equal((await get('entities')).statusCode,401)
+  assert.equal((await get('entities',fieldToken)).statusCode,403)
+  assert.equal((await get('user_profiles',fieldToken)).statusCode,403)
+  assert.equal((await get('auth.users',adminToken)).statusCode,400)
+  assert.equal((await get('entities',adminToken,'?limit=101')).statusCode,400)
+  assert.equal((await get('entities',adminToken,'?entity_id=other')).statusCode,400)
+  assert.equal(calls.length,0)
+  const result=await get('entities',adminToken,'?limit=10&offset=20')
+  assert.equal(result.statusCode,200)
+  assert.deepEqual(result.json(),{items:[{id:'synthetic'}],limit:10,offset:20})
+  assert.equal(result.headers['cache-control'],'no-store')
+  assert.deepEqual(calls[0],[hashToken(adminToken),'entities',10,20])
+  assert.equal((await get('country_profiles',fieldToken)).statusCode,200)
+})

@@ -52,6 +52,8 @@ async function run() {
     if(!legacyEvidenceGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/005_legacy_evidence.sql',import.meta.url),'utf8'))
     const privilegeGuard=await db.query<{installed:boolean}>("SELECT to_regclass('control_auth.restored_privilege_lock') IS NOT NULL AS installed")
     if(!privilegeGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/006_restrict_restored_privileges.sql',import.meta.url),'utf8'))
+    const catalogGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.management_catalog(bytea,text,integer,integer)') IS NOT NULL AS installed")
+    if(!catalogGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/007_management_catalog.sql',import.meta.url),'utf8'))
     await importRestoredEvidence(db)
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
@@ -67,6 +69,7 @@ async function run() {
       GRANT INSERT ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(revoked_at) ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(last_step) ON control_auth.totp_factors TO control_g_runtime;
+      GRANT EXECUTE ON FUNCTION control_auth.management_catalog(bytea,text,integer,integer) TO control_g_runtime;
       GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer),control_auth.capture_response(bytea,jsonb),control_auth.responses_for_session(bytea,integer,integer),control_auth.profile_for_session(bytea),control_auth.field_package(bytea),control_auth.response_overview(bytea),control_auth.review_response(bytea,text,text,text),control_auth.read_native_evidence(bytea,text,text) TO control_g_runtime;`)
     const factors=await db.query<{id:string;user_id:string;factor_type:string;secret:string}>(`SELECT id,user_id,factor_type::text,secret FROM auth.mfa_factors WHERE status='verified' ORDER BY id`)
     for(const f of factors.rows) {

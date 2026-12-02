@@ -125,11 +125,21 @@ function applyQueries(builder: any, instructions: QueryInstruction[]) {
 }
 
 const nativeMode=()=>import.meta.env?.VITE_CONTROL_G_BACKEND==='native'
+const nativeManagementResources=new Set<string>([COLLECTION_IDS.ENTITIES,COLLECTION_IDS.USER_PROFILES,COLLECTION_IDS.FORMS,COLLECTION_IDS.ENTITY_MUNICIPALITIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.FORM_ASSIGNMENTS])
 async function readNativeDocuments(collectionId:string, instructions:QueryInstruction[]) {
   const {nativeRequest,loadNativeFieldPackage,decorateNativeRow,NativeApiError}=await import('./native-client')
   let rows:Record<string,any>[]=[]
   try {
-    if(collectionId===COLLECTION_IDS.FORM_RESPONSES) {
+    const management=collectionId===COLLECTION_IDS.COUNTRY_PROFILES||(nativeManagementResources.has(collectionId)&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin')
+    if(management) {
+      for(let offset=0;offset<100000;offset+=100) {
+        const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/management/catalog/${collectionId}?limit=100&offset=${offset}`)
+        if(!Array.isArray(page.items)) throw new BackendError('Catálogo no disponible.',503)
+        rows.push(...page.items.map(decorateNativeRow))
+        if(page.items.length<100) break
+        if(offset===99900) throw new BackendError('El catálogo requiere paginación adicional.',422)
+      }
+    } else if(collectionId===COLLECTION_IDS.FORM_RESPONSES) {
       for(let offset=0;offset<100000;offset+=100) {
         const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/field/responses?limit=100&offset=${offset}`)
         rows.push(...page.items.map(decorateNativeRow))
