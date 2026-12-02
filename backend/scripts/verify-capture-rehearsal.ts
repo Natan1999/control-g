@@ -74,6 +74,15 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
     assert.equal((await geo(otherToken,'map_layers')).some((item:{id:string})=>item.id===layer),false)
     assert.equal(await geo(fieldToken,'form_responses'),null)
     assert.ok(Array.isArray(await geo(fieldToken,'activities')))
+    const assignmentId=randomUUID()
+    const assign=async(token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.mutate_assignment($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value
+    const assignment={resource:'form_assignments',operation:'create',id:assignmentId,data:{entity_id:tenant,form_id:draft.form_id,professional_id:professional,status:'active'}}
+    assert.equal(await assign(fieldToken,assignment),null)
+    assert.equal(await assign(otherToken,assignment),null)
+    assert.equal((await assign(coordToken,assignment)).assigned_by,coordinator)
+    const deactivate={resource:'form_assignments',operation:'update',id:assignmentId,data:{status:'inactive'}}
+    assert.equal(await assign(otherToken,deactivate),null)
+    assert.equal((await assign(coordToken,deactivate)).status,'inactive')
     const pack=(await db.query<{value:any}>('SELECT control_auth.field_package($1) AS value',[fieldToken])).rows[0]?.value
     assert.deepEqual(pack.forms.map((f:{id:string})=>f.id),[form])
     const submit=async (token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.capture_response($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value
@@ -102,5 +111,5 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
   } finally {await db.query('ROLLBACK')}
   const remaining=await db.query<{count:string}>('SELECT count(*)::text AS count FROM public.entities WHERE id IN ($1,$2)',[tenant,otherTenant])
   assert.equal(remaining.rows[0]?.count,'0')
-  console.log(JSON.stringify({status:'CAPTURE_TRANSACTION_VERIFIED',synthetic:true,rollback:true,duplicate:false,coordination:true,tenantIsolation:true,evidenceIntegrity:true,managementCatalog:true,editorial:true,organizationProvisioning:true,territorialCatalog:true}))
+  console.log(JSON.stringify({status:'CAPTURE_TRANSACTION_VERIFIED',synthetic:true,rollback:true,duplicate:false,coordination:true,tenantIsolation:true,evidenceIntegrity:true,managementCatalog:true,editorial:true,organizationProvisioning:true,territorialCatalog:true,assignments:true}))
 }

@@ -128,6 +128,15 @@ const nativeMode=()=>import.meta.env?.VITE_CONTROL_G_BACKEND==='native'
 const nativeManagementResources=new Set<string>([COLLECTION_IDS.ENTITIES,COLLECTION_IDS.USER_PROFILES,COLLECTION_IDS.FORMS,COLLECTION_IDS.ENTITY_MUNICIPALITIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.FORM_ASSIGNMENTS])
 const nativeEditorialResources=new Set<string>([COLLECTION_IDS.FORM_VERSIONS,COLLECTION_IDS.FORM_CHANGE_REQUESTS,COLLECTION_IDS.FORM_EDITORIAL_EVENTS])
 const nativeTerritorialResources=new Set<string>([COLLECTION_IDS.ACTIVITIES,COLLECTION_IDS.FAMILIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.MAP_LAYERS,COLLECTION_IDS.SPATIAL_FEATURES])
+const nativeAssignments=new Set<string>([COLLECTION_IDS.FORM_ASSIGNMENTS,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS])
+async function mutateNativeAssignment(collectionId:string,operation:'create'|'update'|'delete',documentId:string,data?:Record<string,unknown>) {
+  const {nativeRequest}=await import('./native-client')
+  const payload=data?cleanPayload(data):undefined
+  // The API obtains the author of an assignment from the authenticated session.
+  if(payload) delete payload.assigned_by
+  const {document}=await nativeRequest<{document:Record<string,any>}>('/api/v1/management/assignments','POST',{resource:collectionId,operation,id:documentId,...(payload?{data:payload}:{})})
+  return decorateDocument(document)
+}
 async function readNativeDocuments(collectionId:string, instructions:QueryInstruction[]) {
   const {nativeRequest,loadNativeFieldPackage,decorateNativeRow,NativeApiError}=await import('./native-client')
   let rows:Record<string,any>[]=[]
@@ -203,6 +212,7 @@ export const databases = {
     documentId: string,
     data: Record<string, unknown>,
   ) {
+    if(nativeMode()&&nativeAssignments.has(collectionId)) return mutateNativeAssignment(collectionId,'create',documentId==='unique()'?ID.unique():documentId,data)
     requireLegacyBackend()
     const id = documentId === 'unique()' ? ID.unique() : documentId
     const payload = { id, ...cleanPayload(data) }
@@ -217,6 +227,7 @@ export const databases = {
     documentId: string,
     data: Record<string, unknown>,
   ) {
+    if(nativeMode()&&collectionId===COLLECTION_IDS.FORM_ASSIGNMENTS) return mutateNativeAssignment(collectionId,'update',documentId,data)
     if(nativeMode()&&collectionId===COLLECTION_IDS.FORM_RESPONSES) {
       const fields=Object.keys(data)
       if(fields.some(field=>!['status','review_notes','reviewed_by','reviewed_at'].includes(field))) throw new BackendError('Solo se permite revisar esta respuesta.',422)
@@ -236,6 +247,10 @@ export const databases = {
   },
 
   async deleteDocument(_databaseId: string, collectionId: string, documentId: string) {
+    if(nativeMode()&&collectionId===COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS) {
+      await mutateNativeAssignment(collectionId,'delete',documentId)
+      return {}
+    }
     requireLegacyBackend()
     const { error } = await supabase.from(collectionId).delete().eq('id', documentId)
     if (error) throwBackendError(error)

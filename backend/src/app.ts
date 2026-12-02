@@ -7,6 +7,7 @@ import { checkPassword, hashToken, newToken, validToken, type AuthRepository, ty
 import type { FieldRepository } from './field.js'
 import { captureSchema } from './capture.js'
 import { provisionInput,teamAccountInput } from './organization.js'
+import { assignmentInput } from './assignments.js'
 
 const credentials = z.object({
   email: z.string().trim().email().max(320).transform(value => value.toLowerCase()),
@@ -86,6 +87,25 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
   if (options.field) {
     const field=options.field
     const pagination=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),offset:z.coerce.number().int().min(0).max(100000).default(0)}).strict()
+    if(field.mutateAssignment) app.post('/api/v1/management/assignments',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token),actor=await options.auth.session(digest)
+      if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+      if(!['admin','coordinator'].includes(actor.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const input=assignmentInput.safeParse(request.body)
+      if(!input.success) return reply.code(422).send({error:'Asignación no válida'})
+      if(actor.role==='coordinator'&&input.data.operation==='create'&&input.data.data.entity_id!==actor.entityId) return reply.code(403).send({error:'Acceso denegado'})
+      try {
+        const result=await field.mutateAssignment!(digest,input.data)
+        return result?{document:result}:reply.code(403).send({error:'Asignación no disponible'})
+      } catch(error) {
+        const code=typeof error==='object'&&error&&'code'in error?error.code:null
+        if(code==='23505') return reply.code(409).send({error:'La asignación ya existe'})
+        if(['22023','23514','23503','22P02','P0001'].includes(String(code))) return reply.code(422).send({error:'Revisa estado, fechas y territorio de la asignación.'})
+        throw error
+      }
+    })
     if(field.territorialCatalog) app.get('/api/v1/geo/catalog/:resource',async(request,reply)=>{
       const token=request.cookies[cookieName]
       if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})

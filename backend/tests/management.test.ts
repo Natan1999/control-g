@@ -11,7 +11,7 @@ test('management catalog requires a valid role, restricts resource names and pag
   const calls:unknown[][]=[]
   const app=await createApp({auth,production:true,origin:'https://controlg.example.test',field:{assignedForms:async()=>[],managementCatalog:async(digest,resource,limit,offset)=>{
     calls.push([digest,resource,limit,offset]); return [{id:'synthetic'}]
-  },formEditorial:async(digest,input)=>{calls.push([digest,input]);return {status:'draft'}},territorialCatalog:async()=>[],createTeamAccount:async()=>({user:{id:'fixture'}}),provisionOrganization:async()=>({entity_id:'fixture'})}})
+  },formEditorial:async(digest,input)=>{calls.push([digest,input]);return {status:'draft'}},territorialCatalog:async()=>[],createTeamAccount:async()=>({user:{id:'fixture'}}),provisionOrganization:async()=>({entity_id:'fixture'}),mutateAssignment:async()=>({id:'fixture',status:'active'})}})
   t.after(()=>app.close())
   const get=(resource:string,token?:string,query='')=>app.inject({method:'GET',url:`/api/v1/management/catalog/${resource}${query}`,headers:token?{cookie:`__Host-cg_session=${token}`}:{}})
   assert.equal((await get('entities')).statusCode,401)
@@ -42,4 +42,9 @@ test('management catalog requires a valid role, restricts resource names and pag
   assert.equal((await team(fieldToken,teamInput)).statusCode,403)
   assert.equal((await team(adminToken,{...teamInput,role:'admin'})).statusCode,422)
   assert.equal((await team(adminToken,teamInput)).statusCode,201)
+  const assign=(token:string,payload:unknown)=>app.inject({method:'POST',url:'/api/v1/management/assignments',headers:{origin:'https://controlg.example.test',cookie:`__Host-cg_session=${token}`},payload:payload as Record<string,unknown>})
+  const assignment={resource:'form_assignments',operation:'create',id:'fixture',data:{entity_id:'fixture',form_id:'form',professional_id:'97484087-a454-467e-b63e-360a6571fce1',status:'active'}}
+  assert.equal((await assign(fieldToken,assignment)).statusCode,403)
+  assert.equal((await assign(adminToken,{...assignment,data:{...assignment.data,assigned_by:'another'}})).statusCode,422)
+  assert.equal((await assign(adminToken,assignment)).statusCode,200)
 })

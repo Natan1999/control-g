@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import type { CaptureInput, CaptureReceipt } from './capture.js'
 import type { ProvisionInput,TeamAccountInput } from './organization.js'
+import type { AssignmentInput } from './assignments.js'
 
 export type CaptureResult = CaptureReceipt | {error: 'forbidden'|'invalid'|'conflict'|'version'|'assignment'}
 
@@ -10,6 +11,7 @@ export interface FieldRepository {
   provisionOrganization?(sessionDigest:Buffer,input:ProvisionInput): Promise<Record<string,unknown>|null>
   createTeamAccount?(sessionDigest:Buffer,input:TeamAccountInput): Promise<Record<string,unknown>|null>
   territorialCatalog?(sessionDigest:Buffer,resource:string,limit:number,offset:number,countryProfileId:string|null): Promise<unknown[]|null>
+  mutateAssignment?(sessionDigest:Buffer,input:AssignmentInput): Promise<Record<string,unknown>|null>
   assignedForms(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
   capture?(sessionDigest: Buffer, input: CaptureInput): Promise<CaptureResult>
   responses?(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
@@ -42,6 +44,10 @@ export function postgresField(pool: Pool): FieldRepository {
     async territorialCatalog(sessionDigest,resource,limit,offset,countryProfileId) {
       const result=await pool.query<{items:unknown[]|null}>('SELECT control_auth.territorial_catalog($1,$2,$3,$4,$5) AS items',[sessionDigest,resource,limit,offset,countryProfileId])
       return result.rows[0]?.items??null
+    },
+    async mutateAssignment(sessionDigest,input) {
+      const result=await pool.query<{document:Record<string,unknown>|null}>('SELECT control_auth.mutate_assignment($1,$2::jsonb) AS document',[sessionDigest,JSON.stringify(input)])
+      return result.rows[0]?.document??null
     },
     async assignedForms(sessionDigest,limit,offset) {
       const result=await pool.query<{forms:unknown[]}>('SELECT control_auth.assigned_forms($1,$2,$3) AS forms',[sessionDigest,limit,offset])
