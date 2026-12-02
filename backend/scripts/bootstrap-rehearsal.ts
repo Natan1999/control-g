@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { Pool } from 'pg'
 import { encryptFactor,decryptFactor } from '../src/mfa.js'
 import { verifyCaptureRehearsal } from './verify-capture-rehearsal.js'
+import { importRestoredEvidence } from './import-restored-evidence.js'
 
 const dbName='control_g_rehearsal_20261202'
 const runtimeDir='/run/controlg-runtime'
@@ -47,6 +48,9 @@ async function run() {
     }
     const reviewGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.review_response(bytea,text,text,text)') IS NOT NULL AS installed")
     if(!reviewGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/004_review_evidence.sql',import.meta.url),'utf8'))
+    const legacyEvidenceGuard=await db.query<{installed:boolean}>("SELECT to_regclass('control_auth.legacy_evidence_bytes') IS NOT NULL AS installed")
+    if(!legacyEvidenceGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/005_legacy_evidence.sql',import.meta.url),'utf8'))
+    await importRestoredEvidence(db)
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
     if(!role.rows[0]?.exists) {
