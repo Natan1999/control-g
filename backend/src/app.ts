@@ -151,6 +151,28 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
       if(!profile.entityId||!['coordinator','support'].includes(profile.role)) return reply.code(403).send({error:'Acceso denegado'})
       return (await field.overview!(digest))??reply.code(403).send({error:'Acceso denegado'})
     })
+    if(field.review) app.post('/api/v1/field/reviews',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const profile=await options.auth.session(digest)
+      if(!profile) return reply.code(401).send({error:'Sesión no válida'})
+      if(!profile.entityId||!['coordinator','support'].includes(profile.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const input=z.object({responseId:z.string().min(1).max(200),status:z.enum(['reviewed','approved','rejected']),notes:z.string().trim().max(2000).nullable()}).strict().safeParse(request.body)
+      if(!input.success||input.data.status==='rejected'&&!input.data.notes) return reply.code(422).send({error:'Revisión no válida'})
+      const document=await field.review!(digest,input.data.responseId,input.data.status,input.data.notes)
+      return document?{document}:reply.code(404).send({error:'Respuesta no disponible'})
+    })
+    if(field.evidence) app.post('/api/v1/field/evidence', {config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const profile=await options.auth.session(digest)
+      if(!profile) return reply.code(401).send({error:'Sesión no válida'})
+      const input=z.object({bucket:z.enum(['field-photos','field-audio','signatures','exports']),path:z.string().min(1).max(1500)}).strict().safeParse(request.body)
+      if(!input.success) return reply.code(422).send({error:'Evidencia no válida'})
+      return (await field.evidence!(digest,input.data.bucket,input.data.path))??reply.code(404).send({error:'Evidencia no disponible'})
+    })
   }
   return app
 }

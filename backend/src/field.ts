@@ -10,6 +10,8 @@ export interface FieldRepository {
   profile?(sessionDigest: Buffer): Promise<Record<string,unknown>|null>
   package?(sessionDigest: Buffer): Promise<unknown|null>
   overview?(sessionDigest: Buffer): Promise<unknown|null>
+  review?(sessionDigest: Buffer,responseId:string,status:string,notes:string|null): Promise<Record<string,unknown>|null>
+  evidence?(sessionDigest: Buffer,bucket:string,path:string): Promise<{mimeType:string;data:string}|null>
 }
 
 export function postgresField(pool: Pool): FieldRepository {
@@ -38,6 +40,14 @@ export function postgresField(pool: Pool): FieldRepository {
     async overview(sessionDigest) {
       const result=await pool.query<{overview:unknown}>('SELECT control_auth.response_overview($1) AS overview',[sessionDigest])
       return result.rows[0]?.overview??null
+    },
+    async review(sessionDigest,responseId,status,notes) {
+      const result=await pool.query<{review:Record<string,unknown>|null}>('SELECT control_auth.review_response($1,$2,$3,$4) AS review',[sessionDigest,responseId,status,notes])
+      return result.rows[0]?.review??null
+    },
+    async evidence(sessionDigest,bucket,path) {
+      const result=await pool.query<{evidence:{mimeType:string;data:string}|null}>('SELECT control_auth.read_native_evidence($1,$2,$3) AS evidence',[sessionDigest,bucket,path])
+      return result.rows[0]?.evidence??null
     },
   }
 }

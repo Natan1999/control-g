@@ -202,6 +202,13 @@ export const databases = {
     documentId: string,
     data: Record<string, unknown>,
   ) {
+    if(nativeMode()&&collectionId===COLLECTION_IDS.FORM_RESPONSES) {
+      const fields=Object.keys(data)
+      if(fields.some(field=>!['status','review_notes','reviewed_by','reviewed_at'].includes(field))) throw new BackendError('Solo se permite revisar esta respuesta.',422)
+      const {nativeRequest}=await import('./native-client')
+      const {document}=await nativeRequest<{document:Record<string,any>}>('/api/v1/field/reviews','POST',{responseId:documentId,status:data.status,notes:data.review_notes??null})
+      return decorateDocument(document)
+    }
     requireLegacyBackend()
     const { data: updated, error } = await supabase
       .from(collectionId)
@@ -254,6 +261,15 @@ export const storage = {
   },
 
   async createSignedUrl(bucketId: string, path: string, expiresIn = 3600) {
+    if(nativeMode()) {
+      const {nativeRequest}=await import('./native-client')
+      const evidence=await nativeRequest<{mimeType:string;data:string}>('/api/v1/field/evidence','POST',{bucket:bucketId,path})
+      if(!/^(image\/(jpeg|png|webp)|application\/pdf|audio\/(webm|mp4|mpeg|ogg|wav|x-wav))$/.test(evidence.mimeType)) throw new BackendError('Tipo de evidencia no admitido.',422)
+      const bytes=Uint8Array.from(atob(evidence.data),char=>char.charCodeAt(0))
+      const objectUrl=URL.createObjectURL(new Blob([bytes],{type:evidence.mimeType}))
+      setTimeout(()=>URL.revokeObjectURL(objectUrl),Math.min(expiresIn,3600)*1000)
+      return objectUrl
+    }
     requireLegacyBackend()
     const { data, error } = await supabase.storage.from(bucketId).createSignedUrl(path, expiresIn)
     if (error) throw new BackendError(error.message, 500)

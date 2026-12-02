@@ -69,8 +69,7 @@ async function toAuthUser(user: SupabaseUser): Promise<AuthUser> {
 
 async function nativeUser(): Promise<AuthUser> {
   const {nativeRequest}=await import('./native-client')
-  const {user}=await nativeRequest<{user:{id:string;email:string;fullName:string;role:UserRole;entityId:string|null}}>('/api/v1/auth/session')
-  const {profile}=await nativeRequest<{profile:Record<string,any>}>('/api/v1/auth/profile')
+  const [{user},{profile}]=await Promise.all([nativeRequest<{user:{id:string;email:string;fullName:string;role:UserRole;entityId:string|null}}>('/api/v1/auth/session'),nativeRequest<{profile:Record<string,any>}>('/api/v1/auth/profile')])
   if(profile.user_id!==user.id||profile.entity_id!==user.entityId||profile.role!==user.role) throw new Error('El perfil no corresponde a la sesión.')
   return {$id:user.id,email:user.email,name:user.fullName,emailVerification:true,profile:mapProfile(profile)}
 }

@@ -45,6 +45,8 @@ async function run() {
       const captureMigration=await readFile(new URL('../../migrations/003_capture_outbox.sql',import.meta.url),'utf8')
       await db.query(captureMigration)
     }
+    const reviewGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.review_response(bytea,text,text,text)') IS NOT NULL AS installed")
+    if(!reviewGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/004_review_evidence.sql',import.meta.url),'utf8'))
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
     if(!role.rows[0]?.exists) {
@@ -59,7 +61,7 @@ async function run() {
       GRANT INSERT ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(revoked_at) ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(last_step) ON control_auth.totp_factors TO control_g_runtime;
-      GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer),control_auth.capture_response(bytea,jsonb),control_auth.responses_for_session(bytea,integer,integer),control_auth.profile_for_session(bytea),control_auth.field_package(bytea),control_auth.response_overview(bytea) TO control_g_runtime;`)
+      GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer),control_auth.capture_response(bytea,jsonb),control_auth.responses_for_session(bytea,integer,integer),control_auth.profile_for_session(bytea),control_auth.field_package(bytea),control_auth.response_overview(bytea),control_auth.review_response(bytea,text,text,text),control_auth.read_native_evidence(bytea,text,text) TO control_g_runtime;`)
     const factors=await db.query<{id:string;user_id:string;factor_type:string;secret:string}>(`SELECT id,user_id,factor_type::text,secret FROM auth.mfa_factors WHERE status='verified' ORDER BY id`)
     for(const f of factors.rows) {
       if(f.factor_type!=='totp'||!(/^[A-Z2-7]+=*$/).test(f.secret)) throw new Error('Unsupported verified factor')

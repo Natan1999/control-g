@@ -39,6 +39,14 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
     const responses=async (token:Buffer)=>(await db.query<{value:any[]}>('SELECT control_auth.responses_for_session($1,100,0) AS value',[token])).rows[0]?.value??[]
     assert.equal((await responses(coordToken)).filter(r=>r.local_id===local).length,1)
     assert.equal((await responses(otherToken)).length,0)
+    const evidencePath=`${tenant}/${professional}/${photo}/native`
+    const evidence=async(token:Buffer)=>(await db.query<{value:{data:string}|null}>('SELECT control_auth.read_native_evidence($1,$2,$3) AS value',[token,'field-photos',evidencePath])).rows[0]?.value
+    assert.deepEqual(Buffer.from((await evidence(coordToken))!.data,'base64'),png)
+    assert.equal(await evidence(otherToken),null)
+    const review=async(token:Buffer)=>(await db.query<{value:any}>('SELECT control_auth.review_response($1,$2,$3,$4) AS value',[token,first.id,'approved',null])).rows[0]?.value
+    assert.equal(await review(fieldToken),null);assert.equal(await review(otherToken),null)
+    assert.equal((await review(coordToken)).status,'approved')
+    assert.equal((await db.query<{value:any}>('SELECT control_auth.response_overview($1) AS value',[coordToken])).rows[0]?.value.approved,1)
     await db.query('RESET ROLE')
     const persisted=await db.query<{responses:string;files:string;bytes:Buffer;completed:number}>(`SELECT (select count(*) from public.form_responses where local_id=$1)::text as responses,(select count(*) from public.evidence_files where parent_local_id=$1)::text as files,(select bytes from control_auth.evidence_bytes where evidence_id=$2) as bytes,(select completed_count from public.form_assignments where form_id=$3 and professional_id=$4) as completed`,[local,photo,form,professional])
     const row=persisted.rows[0]!
