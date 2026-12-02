@@ -1,0 +1,113 @@
+# Private native application rehearsal in the existing Control G Dokploy Compose.
+# All volumes use explicit, independently created names. No production routing.
+services:
+  archive-check:
+    image: postgres:17-bookworm
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    volumes:
+      - migration_archive:/archive:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        cd /archive/rehearsal-20261202T2207Z.37D4jw
+        test -f VERIFIED
+        sha256sum -c archive.sha256
+        pg_restore --list source.dump >/dev/null
+        tar -tf storage.tar >/dev/null
+        printf 'INDEPENDENT_ARCHIVE_OK\n'
+  postgres:
+    image: postgis/postgis:17-3.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: control_g_owner
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        if [ ! -s /run/controlg-secrets/pg-owner ]; then
+          test ! -s /var/lib/postgresql/data/PG_VERSION
+          dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' > /run/controlg-secrets/pg-owner
+        fi
+        test "$$(wc -c < /run/controlg-secrets/pg-owner)" -eq 64
+        export POSTGRES_PASSWORD_FILE=/run/controlg-secrets/pg-owner
+        exec docker-entrypoint.sh postgres
+    volumes:
+      - native_pgdata:/var/lib/postgresql/data
+      - native_secrets:/run/controlg-secrets
+      - migration_archive:/archive:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U control_g_owner -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [native_private]
+  migrate:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    user: "0:0"
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    volumes:
+      - native_secrets:/run/controlg-owner:ro
+      - runtime_secrets:/run/controlg-runtime
+    command: ["node", "dist/scripts/bootstrap-rehearsal.js"]
+    networks: [native_private]
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      APP_ORIGIN: https://www.controlg.co
+      MFA_ENCRYPTION_KEY_FILE: /run/controlg-runtime/mfa-key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        password=$$(cat /run/controlg-runtime/pg-runtime)
+        export DATABASE_URL="postgresql://control_g_runtime:$$password@postgres:5432/control_g_rehearsal_20261202"
+        unset password
+        exec node dist/src/index.js
+    volumes:
+      - runtime_secrets:/run/controlg-runtime:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [native_private]
+networks:
+  native_private:
+    internal: true
+volumes:
+  migration_archive:
+    external: true
+    name: control-g-native-migration-archive-20261202
+  native_pgdata:
+    name: control-g-native-postgres-20261202
+  native_secrets:
+    name: control-g-native-secrets-20261202
+  runtime_secrets:
+    name: control-g-native-runtime-secrets-20261202

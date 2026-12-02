@@ -1,0 +1,72 @@
+# Control G · Migración a backend propio
+
+## Estado observado (2 de diciembre de 2026)
+
+Origen identificado en Dokploy: proyecto **Producción / production**, servicio **supabase Control G**, nombre de Compose `produccin-supabase-yqio0g`. El servicio `supabase inngenios.co` es distinto y queda fuera del alcance. No se ha detenido, reconfigurado ni eliminado ningún contenedor ni volumen.
+
+Inventario leído mediante consultas de solo lectura en PostgreSQL, sin mostrar datos personales ni secretos:
+
+| Elemento | Origen |
+|---|---:|
+| PostgreSQL | 17.6 |
+| PostGIS | 3.3.7 |
+| Tamaño lógico de la base | 27 MB |
+| Tablas públicas | 35 |
+| Entidades | 4 |
+| Cuentas de autenticación | 18 |
+| Perfiles | 18 |
+| Formularios | 14 |
+| Respuestas | 627 |
+| Factores MFA | 1 |
+| Fotografías (`field-photos`) | 2 / 2.325.206 bytes declarados |
+| Firmas (`signatures`) | 2 / 11.456 bytes declarados |
+| Secretos en Vault | 0 |
+
+Estos son recuentos de referencia, no un respaldo ni una comprobación de restauración. Volver a calcular al iniciar la ventana de corte. El servidor de origen contiene 13 contenedores (DB, Auth, REST, Storage, funciones, gateway y servicios auxiliares). El montaje de datos de DB observado es `/etc/dokploy/compose/produccin-supabase-yqio0g/files/volumes/db/data`; existe también el volumen nombrado `produccin-supabase-yqio0g_db-config`. Antes de borrar se deben inventariar los montajes de **todos** los contenedores del servicio, incluidos Storage y configuración. No ejecutar limpiezas globales de Docker.
+
+Dokploy confirma que este servicio no tiene backups programados ni proveedor de respaldo habilitado. Se resolvió la transferencia inicial por Dokploy sin SSH: el 2 de diciembre se creó un nuevo Compose **Control G - Backend propio** (`produccin-control-g-backend-propio-0t076r`). El volcado lógico PostgreSQL completo de 1,2 MB y el archivo de Storage de 2,3 MB se copiaron a un volumen independiente `control-g-native-migration-archive-20261202`, ruta interna `/archive/rehearsal-20261202T2207Z.37D4jw`. El trabajo terminó con código 0, `source.dump: OK`, `storage.tar: OK` y `ARCHIVE_VERIFIED`. La copia se efectuó con montajes de origen de solo lectura y sin red. No se han expuesto datos, archivos o claves fuera del servidor. Esta copia es inicial: sigue pendiente restauración funcional, conciliación final bajo ventana controlada, recuperación de capturas offline y validación de clientes antes de retirar el origen.
+
+## Arquitectura destino
+
+### Restauración de ensayo ya realizada en Dokploy
+
+En el nuevo Compose se inició PostgreSQL **17.12** con PostGIS 3.7, sin publicar puertos, y se desvincularon los montajes del servicio antiguo. Los secretos del propietario se generaron dentro de un volumen nuevo, no en Git ni en el chat. La base `control_g_rehearsal_20261202` recibió una restauración transaccional de los esquemas `public`, `auth` y `storage`, usando roles técnicos NOLOGIN y extensiones pgcrypto, citext, PostGIS y uuid-ossp en los esquemas correspondientes. `pg_restore` finalizó con `RESTORE_TRANSACTION_OK`.
+
+Se verificaron 35 tablas públicas, 18 cuentas, 18 perfiles, 4 entidades, 14 formularios, 627 respuestas, 4 objetos de almacenamiento y 1 factor TOTP. Se conciliaron 40 tablas relevantes: las 38 tablas distintas de familias y respuestas produjeron un manifiesto SHA-256 idéntico; los 82 campos no generados de las dos tablas restantes coincidieron en una comparación por columna y las geometrías EWKB ordenadas coincidieron exactamente. La representación JSON de la fila completa de esas dos tablas varía entre el PostgreSQL original y el nuevo, por lo que se verificaron los valores y las geometrías independientemente. Se conservaron los 68 conjuntos de datos incluidos en los tres esquemas; los esquemas internos auxiliares de Supabase permanecen únicamente en el volcado completo de recuperación. Esta prueba no acredita todavía equivalencia operacional de la API ni una captura final posterior a la ventana de corte.
+
+El nuevo código incluye la migración `002_restored_identity.sql` alternativa a 001 para el destino restaurado, que conserva los UUID y las claves foráneas de `auth.users` como tablas de PostgreSQL sin ejecutar Supabase Auth. Añade sesiones opacas, TOTP cifrado con AES-GCM, protección de repetición de códigos y una consulta explícita de formularios asignados, derivada de la sesión autenticada. El Compose `backend/docker/dokploy-native-stage.yml` permite desplegar la API en modo privado, con un rol de ejecución no privilegiado y sin acceso directo a los hashes originales de `auth.users` fuera de la vista limitada del backend. Las comprobaciones de producción permanecen en falso.
+
+Un solo repositorio y un Compose propio de Control G en Dokploy: frontend React construido desde el repositorio, proxy HTTPS, API Node.js/TypeScript, PostgreSQL 17 con PostGIS, almacenamiento privado persistente, trabajos programados y copias de seguridad probadas. El backend propio debe ser la única autoridad de autenticación y datos. El frontend y el cliente nativo no reciben credenciales de PostgreSQL ni secretos de proveedores. La base y el almacenamiento no se publican directamente a internet.
+
+### Implementación inicial en este repositorio
+
+`backend/` contiene un servicio Fastify/TypeScript separado, un Dockerfile, un Compose privado de ensayo y migración SQL inicial. Sus endpoints de autenticación usan sesiones opacas revocables, hash de token, cookies HttpOnly/Secure/SameSite, comprobación de origen, validación de entradas y limitación de solicitudes. El rol de ejecución no es administrador de PostgreSQL. En producción el servidor responde 503 a las rutas funcionales mientras no estén satisfechas todas las condiciones de migración. El factor MFA existente no se desactiva: las cuentas protegidas todavía no entran por contraseña sola.
+
+No es aún el reemplazo funcional. No se han conectado los formularios, las 35 tablas ni los archivos, y el desafío TOTP, recuperación, alta de usuarios y autenticación nativa siguen pendientes. No publicar este Compose como sitio productivo. `npm --prefix backend test` comprueba el contrato inicial con datos sintéticos; no constituye una prueba de migración real.
+
+## Migración por etapas
+
+1. **Respaldo y ensayo de restauración.** Crear un destino independiente con nombres nuevos y secretos nuevos. Obtener `pg_dump` consistente de las tablas de negocio y esquema, exportar los registros de autenticación necesarios y copiar los bytes de Storage por un canal privado. Guardar copias cifradas fuera del servicio original, verificar SHA-256 y restaurar en destino desechable. No enviar hashes ni archivos personales al repositorio. Eliminar credenciales antiguas conocidas fuera del entorno seguro después del corte.
+2. **Adaptación del modelo SQL.** Conservar IDs, claves foráneas, fechas, versiones e índices espaciales. Revisar todas las funciones SQL y 67 políticas declaradas en migraciones, especialmente las que dependen de `auth.uid()`, `auth.jwt()`, roles, `storage.foldername()` y funciones SECURITY DEFINER. Sustituirlas por identidad validada por el servidor, políticas de PostgreSQL y autorizaciones explícitas. Migrar las tablas reales, incluidas las no representadas por las migraciones originales. No aplicar a ciegas semillas sobre datos importados. Verificar extensiones, triggers, grants y constraints.
+3. **Identidad.** Importar hashes bcrypt y UUID sin cambiar contraseñas en claro. `npm --prefix backend run import:accounts -- --confirm=IMPORT_INTO_EMPTY_CONTROL_G_TARGET` permite importar cuentas a una base nueva con el esquema inicial: exige `SOURCE_DATABASE_URL` y `TARGET_DATABASE_URL` privados, destino vacío y nombre de DB Control G. Todavía solo conserva la exigencia de MFA, no el secreto ni el desafío; éstos requieren migración segura o enrolamiento verificado. Revocar sesiones y enlaces de recuperación antiguos al corte. Implementar TOTP, protección de intentos distribuida, renovación y revocación, recuperación por email y gestión de roles. Probar las 18 cuentas sin exponer contraseñas.
+4. **API de negocio y archivos.** Crear recursos versionados para entidades, usuarios, familias, asignaciones, formularios, flujo editorial, respuestas, sincronización idempotente, evidencias privadas, jurisdicciones, GIS, analítica, blog, auditoría, retención, ArcGIS y cuota de IA. Reutilizar reglas y contratos actuales, no exponer consultas SQL arbitrarias ni claves administrativas. Mantener autorización por entidad y rol en cada lectura/escritura. Migrar también los cuatro archivos con sus rutas lógicas e integridad comprobada; nunca confiar en los recuentos del bucket como prueba de bytes.
+5. **Frontend y APK.** Reemplazar las dependencias de Supabase en `src/lib/auth.ts`, `src/lib/backend.ts`, `src/lib/supabase.ts`, módulos GIS, MFA, recuperación, blog y rutas `/api`. Adaptar jobs y APIs IA. Conservar IndexedDB, IDs de cola, permisos y caché asociados al propietario; preservar los registros offline que aún no han llegado al servidor. Publicar y verificar nueva versión Android, incluyendo una ruta de continuidad para APK antiguas o una actualización controlada del parque instalado. No retirar el endpoint antiguo si sigue siendo necesario para recuperar una cola pendiente.
+6. **Ensayos y corte.** Verificar recuentos exactos y contenido de cada tabla bajo snapshot; `npm --prefix backend run compare:public` compara tablas públicas mediante huellas de filas sin imprimir sus valores. Una discrepancia de versión PostGIS debe investigarse; no marcarla aprobada automáticamente. Verificar por separado identidad, MFA, archivos, integraciones y casos de permisos (admin, coordinación, apoyo, campo, aislamiento entre organizaciones). Ensayar carga, captura offline con foto/firma/GPS, reinicio del dispositivo y sincronización posterior sin duplicados. Definir una ventana de escritura controlada y captura de deltas para que no falten registros recientes. Validar DNS, TLS, `/api/v1/health/ready`, entrada web y APK, sin devolver secretos ni datos reales en registros.
+7. **Retirada.** Solo después de confirmar todos los puntos y comprobar una copia recuperable independiente, cambiar el tráfico al nuevo Compose. Identificar por etiqueta/proyecto los contenedores, redes, volúmenes nombrados y bind mounts exclusivamente de `produccin-supabase-yqio0g`. Retirar el servicio completo y sus archivos exclusivos mediante Dokploy y administración autorizada. Verificar que no queden sus contenedores, volúmenes, rutas de datos ni secretos configurados; comprobar que Supabase de inngenios.co y las demás aplicaciones siguen funcionando. La copia de recuperación del nuevo backend no pertenece a la instancia vieja y debe conservarse bajo política de retención acordada.
+
+## Comandos de preparación
+
+```sh
+npm --prefix backend ci
+npm --prefix backend test
+# Ejecutar con conexiones privadas autorizadas, sin pegar credenciales en Git:
+npm --prefix backend run inventory
+# Después de importar los datos públicos en un destino aislado:
+npm --prefix backend run compare:public
+```
+
+El entorno de ensayo `backend/compose.staging.yml` requiere una imagen PostgreSQL 17/PostGIS revisada y fijada por digest, contraseña independiente del propietario, contraseña runtime, URL runtime y origen HTTPS. No publica puertos. El script de inicialización de roles se ejecuta únicamente en el nuevo volumen vacío. No se ha ejecutado aún el Compose ni la importación de producción.
+
+## Criterio final
+
+No confundir una API que inicia con una migración terminada. El criterio es que web y Android funcionen con el backend propio, incluidas todas las cuentas, evidencias, módulos y registros pendientes, con datos conciliados y seguridad probada. Hasta entonces conservar el origen y no ejecutar `Fresh Volumes`, eliminación de Compose ni limpieza global.

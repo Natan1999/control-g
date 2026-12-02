@@ -1,0 +1,43 @@
+# Independent rehearsal environment; no public ports or production domain.
+# Do not point the frontend to this stack until all readiness gates pass.
+services:
+  postgres:
+    image: ${CONTROL_G_POSTGIS_IMAGE:?Set reviewed PostgreSQL 17 PostGIS image digest}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: control_g
+      POSTGRES_USER: control_g_owner
+      POSTGRES_PASSWORD: ${CONTROL_G_DB_OWNER_PASSWORD:?Required}
+      CONTROL_G_DB_RUNTIME_PASSWORD: ${CONTROL_G_DB_RUNTIME_PASSWORD:?Required}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - native_pgdata:/var/lib/postgresql/data
+      - ./migrations/001_auth_foundation.sql:/docker-entrypoint-initdb.d/20-control-auth.sql:ro
+      - ./docker/init-runtime.sh:/docker-entrypoint-initdb.d/30-control-runtime.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U control_g_owner -d control_g"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [private]
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      APP_ORIGIN: ${CONTROL_G_APP_ORIGIN:?Set HTTPS staging origin}
+      DATABASE_URL: ${CONTROL_G_RUNTIME_DATABASE_URL:?Set runtime URL with URL-encoded password}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [private]
+networks:
+  private:
+    internal: true
+volumes:
+  native_pgdata:
