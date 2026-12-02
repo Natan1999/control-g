@@ -5,6 +5,7 @@ export type CaptureResult = CaptureReceipt | {error: 'forbidden'|'invalid'|'conf
 
 export interface FieldRepository {
   managementCatalog?(sessionDigest:Buffer,resource:string,limit:number,offset:number): Promise<unknown[]|null>
+  formEditorial?(sessionDigest:Buffer,input:Record<string,unknown>): Promise<Record<string,unknown>|null>
   assignedForms(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
   capture?(sessionDigest: Buffer, input: CaptureInput): Promise<CaptureResult>
   responses?(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
@@ -18,8 +19,13 @@ export interface FieldRepository {
 export function postgresField(pool: Pool): FieldRepository {
   return {
     async managementCatalog(sessionDigest,resource,limit,offset) {
-      const result=await pool.query<{items:unknown[]|null}>('SELECT control_auth.management_catalog($1,$2,$3,$4) AS items',[sessionDigest,resource,limit,offset])
+      const editorial=['form_versions','form_change_requests','form_editorial_events'].includes(resource)
+      const result=await pool.query<{items:unknown[]|null}>(editorial?'SELECT control_auth.editorial_catalog($1,$2,$3,$4) AS items':'SELECT control_auth.management_catalog($1,$2,$3,$4) AS items',[sessionDigest,resource,limit,offset])
       return result.rows[0]?.items??null
+    },
+    async formEditorial(sessionDigest,input) {
+      const result=await pool.query<{document:Record<string,unknown>|null}>('SELECT control_auth.form_editorial($1,$2::jsonb) AS document',[sessionDigest,JSON.stringify(input)])
+      return result.rows[0]?.document??null
     },
     async assignedForms(sessionDigest,limit,offset) {
       const result=await pool.query<{forms:unknown[]}>('SELECT control_auth.assigned_forms($1,$2,$3) AS forms',[sessionDigest,limit,offset])

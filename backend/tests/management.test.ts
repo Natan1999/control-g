@@ -11,7 +11,7 @@ test('management catalog requires a valid role, restricts resource names and pag
   const calls:unknown[][]=[]
   const app=await createApp({auth,production:true,origin:'https://controlg.example.test',field:{assignedForms:async()=>[],managementCatalog:async(digest,resource,limit,offset)=>{
     calls.push([digest,resource,limit,offset]); return [{id:'synthetic'}]
-  }}})
+  },formEditorial:async(digest,input)=>{calls.push([digest,input]);return {status:'draft'}}}})
   t.after(()=>app.close())
   const get=(resource:string,token?:string,query='')=>app.inject({method:'GET',url:`/api/v1/management/catalog/${resource}${query}`,headers:token?{cookie:`__Host-cg_session=${token}`}:{}})
   assert.equal((await get('entities')).statusCode,401)
@@ -27,4 +27,9 @@ test('management catalog requires a valid role, restricts resource names and pag
   assert.equal(result.headers['cache-control'],'no-store')
   assert.deepEqual(calls[0],[hashToken(adminToken),'entities',10,20])
   assert.equal((await get('country_profiles',fieldToken)).statusCode,200)
+  const send=(token:string,input:unknown)=>app.inject({method:'POST',url:'/api/v1/management/forms/editorial',headers:{origin:'https://controlg.example.test',cookie:`__Host-cg_session=${token}`},payload:input as Record<string,unknown>})
+  const draft={action:'save',entityId:'fixture',title:'Fixture form',type:'ex_ante',definition:'[]'}
+  assert.equal((await send(fieldToken,draft)).statusCode,403)
+  assert.equal((await send(adminToken,{...draft,actorId:'other'})).statusCode,422)
+  assert.equal((await send(adminToken,draft)).statusCode,200)
 })

@@ -91,12 +91,39 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
       const digest=hashToken(token)
       const profile=await options.auth.session(digest)
       if(!profile) return reply.code(401).send({error:'Sesión no válida'})
-      const resource=z.object({resource:z.enum(['country_profiles','entities','user_profiles','forms','entity_municipalities','professional_assignments','form_assignments'])}).strict().safeParse(request.params)
+      const resource=z.object({resource:z.enum(['country_profiles','entities','user_profiles','forms','entity_municipalities','professional_assignments','form_assignments','form_versions','form_change_requests','form_editorial_events'])}).strict().safeParse(request.params)
       const page=pagination.safeParse(request.query)
       if(!resource.success||!page.success) return reply.code(400).send({error:'Consulta de catálogo no válida'})
-      if(resource.data.resource!=='country_profiles'&&(profile.role!=='admin'||profile.entityId!==null)) return reply.code(403).send({error:'Acceso denegado'})
+      const allowed=resource.data.resource==='country_profiles'||(profile.role==='admin'&&profile.entityId===null)||(profile.role==='coordinator'&&!!profile.entityId&&['form_versions','form_change_requests','form_editorial_events'].includes(resource.data.resource))||(profile.role==='support'&&!!profile.entityId&&resource.data.resource==='form_versions')
+      if(!allowed) return reply.code(403).send({error:'Acceso denegado'})
       const items=await field.managementCatalog!(digest,resource.data.resource,page.data.limit,page.data.offset)
       return items===null?reply.code(403).send({error:'Acceso denegado'}):{items,limit:page.data.limit,offset:page.data.offset}
+    })
+    if(field.formEditorial) app.post('/api/v1/management/forms/editorial',{bodyLimit:512*1024,config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const actor=await options.auth.session(digest)
+      if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+      if(!['admin','coordinator'].includes(actor.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const id=z.string().min(1).max(200)
+      const comment=z.string().trim().max(2000).nullish()
+      const input=z.discriminatedUnion('action',[
+        z.object({action:z.literal('save'),formId:id.nullish(),entityId:id,title:z.string().trim().min(3).max(180),description:z.string().max(4000).nullish(),type:z.enum(['ex_ante','encounter_1','encounter_2','encounter_3','ex_post']),definition:z.string().min(2).max(400000),changeId:id.nullish(),expectedRevision:z.number().int().min(0).max(100000).nullish()}).strict(),
+        z.object({action:z.literal('transition'),changeId:id,status:z.enum(['in_review','changes_requested','approved','published','withdrawn']),comment}).strict(),
+        z.object({action:z.literal('retire'),formId:id,comment:z.string().trim().min(5).max(2000)}).strict(),
+      ]).safeParse(request.body)
+      if(!input.success) return reply.code(422).send({error:'Formulario o transición no válida'})
+      if(input.data.action==='save'&&actor.role==='coordinator'&&input.data.entityId!==actor.entityId) return reply.code(403).send({error:'Acceso denegado'})
+      try {
+        const result=await field.formEditorial!(digest,input.data)
+        return result??reply.code(403).send({error:'Acceso denegado'})
+      } catch(error) {
+        const code=typeof error==='object'&&error&&'code'in error?error.code:null
+        const status=code==='42501'?403:code==='P0002'?404:code==='40001'||code==='55000'||code==='23505'?409:code==='22023'||code==='22P02'||code==='23503'||code==='23514'?422:500
+        if(status===500) throw error
+        return reply.code(status).send({error:'No se pudo guardar el cambio editorial. Revisa el estado y los permisos.'})
+      }
     })
     app.get('/api/v1/field/forms',async (request,reply)=>{
       const token=request.cookies[cookieName]

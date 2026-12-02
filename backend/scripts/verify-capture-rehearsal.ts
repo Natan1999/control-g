@@ -35,6 +35,21 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
     assert.ok(Array.isArray(await catalog(fieldToken,'country_profiles')))
     assert.ok((await catalog(adminToken,'entities')).some((e:{id:string})=>e.id===tenant))
     assert.ok((await catalog(adminToken,'forms')).some((f:{id:string})=>f.id===form))
+    const editorial=async(token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.form_editorial($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value
+    const draftInput={action:'save',entityId:tenant,title:'Synthetic editorial draft',type:'ex_ante',definition}
+    assert.equal(await editorial(fieldToken,draftInput),null)
+    assert.equal(await editorial(otherToken,draftInput),null)
+    const draft=await editorial(coordToken,draftInput)
+    assert.equal(draft.status,'draft')
+    const editorialList=async(token:Buffer)=>(await db.query<{value:any}>('SELECT control_auth.editorial_catalog($1,$2,100,0) AS value',[token,'form_change_requests'])).rows[0]?.value
+    assert.ok((await editorialList(coordToken)).some((change:{id:string})=>change.id===draft.change_id))
+    assert.equal((await editorialList(otherToken)).some((change:{id:string})=>change.id===draft.change_id),false)
+    assert.equal(await editorialList(fieldToken),null)
+    const transition={action:'transition',changeId:draft.change_id}
+    assert.equal(await editorial(otherToken,{...transition,status:'in_review'}),null)
+    assert.equal((await editorial(coordToken,{...transition,status:'in_review'})).status,'in_review')
+    assert.equal((await editorial(adminToken,{...transition,status:'approved'})).status,'approved')
+    assert.equal((await editorial(coordToken,{...transition,status:'published'})).status,'published')
     const pack=(await db.query<{value:any}>('SELECT control_auth.field_package($1) AS value',[fieldToken])).rows[0]?.value
     assert.deepEqual(pack.forms.map((f:{id:string})=>f.id),[form])
     const submit=async (token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.capture_response($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value

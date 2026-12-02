@@ -126,11 +126,12 @@ function applyQueries(builder: any, instructions: QueryInstruction[]) {
 
 const nativeMode=()=>import.meta.env?.VITE_CONTROL_G_BACKEND==='native'
 const nativeManagementResources=new Set<string>([COLLECTION_IDS.ENTITIES,COLLECTION_IDS.USER_PROFILES,COLLECTION_IDS.FORMS,COLLECTION_IDS.ENTITY_MUNICIPALITIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.FORM_ASSIGNMENTS])
+const nativeEditorialResources=new Set<string>([COLLECTION_IDS.FORM_VERSIONS,COLLECTION_IDS.FORM_CHANGE_REQUESTS,COLLECTION_IDS.FORM_EDITORIAL_EVENTS])
 async function readNativeDocuments(collectionId:string, instructions:QueryInstruction[]) {
   const {nativeRequest,loadNativeFieldPackage,decorateNativeRow,NativeApiError}=await import('./native-client')
   let rows:Record<string,any>[]=[]
   try {
-    const management=collectionId===COLLECTION_IDS.COUNTRY_PROFILES||(nativeManagementResources.has(collectionId)&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin')
+    const management=collectionId===COLLECTION_IDS.COUNTRY_PROFILES||nativeEditorialResources.has(collectionId)||(nativeManagementResources.has(collectionId)&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin')
     if(management) {
       for(let offset=0;offset<100000;offset+=100) {
         const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/management/catalog/${collectionId}?limit=100&offset=${offset}`)
@@ -392,6 +393,10 @@ export const formEditorialOperations = {
     changeId?: string | null
     expectedRevision?: number | null
   }) {
+    if(nativeMode()) {
+      const {nativeRequest}=await import('./native-client')
+      return nativeRequest<FormChangeResult>('/api/v1/management/forms/editorial','POST',{action:'save',...input})
+    }
     const { data, error } = await supabase.rpc('save_form_change', {
       p_form_id: input.formId || null,
       p_entity_id: input.entityId,
@@ -407,6 +412,10 @@ export const formEditorialOperations = {
   },
 
   async transition(changeId: string, status: Exclude<FormEditorialStatus, 'draft'>, comment?: string) {
+    if(nativeMode()) {
+      const {nativeRequest}=await import('./native-client')
+      return nativeRequest<FormChangeResult>('/api/v1/management/forms/editorial','POST',{action:'transition',changeId,status,comment})
+    }
     const { data, error } = await supabase.rpc('transition_form_change', {
       p_change_id: changeId,
       p_target_status: status,
@@ -417,6 +426,10 @@ export const formEditorialOperations = {
   },
 
   async retire(formId: string, comment: string) {
+    if(nativeMode()) {
+      const {nativeRequest}=await import('./native-client')
+      return nativeRequest<{form_id:string;status:'retired';version:number;assignments_retired:number}>('/api/v1/management/forms/editorial','POST',{action:'retire',formId,comment})
+    }
     const { data, error } = await supabase.rpc('retire_form', {
       p_form_id: formId,
       p_comment: comment,
