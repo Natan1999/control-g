@@ -22,6 +22,46 @@ services:
         pg_restore --list source.dump >/dev/null
         tar -tf storage.tar >/dev/null
         printf 'INDEPENDENT_ARCHIVE_OK\n'
+  storage-restore:
+    image: postgres:17-bookworm
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER, CHOWN]
+    tmpfs: [/tmp]
+    depends_on:
+      archive-check:
+        condition: service_completed_successfully
+    volumes:
+      - migration_archive:/archive:ro
+      - native_storage:/data
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        cd /archive/rehearsal-20261202T2207Z.37D4jw
+        sha256sum -c archive.sha256
+        tar -tf storage.tar > /tmp/paths
+        tar -tvf storage.tar > /tmp/details
+        awk '/(^\/|(^|\/)\.\.(\/|$$))/{bad=1} END{exit bad}' /tmp/paths
+        awk '/^[^-d]/{bad=1} END{exit bad}' /tmp/details
+        if [ ! -f /data/RESTORED_VERIFIED ]; then
+          test -z "$$(find /data -mindepth 1 -maxdepth 1 -print -quit)"
+          mkdir -m 700 /data/files
+          tar -xf storage.tar --same-owner -C /data/files
+          tar --compare --file storage.tar --directory /data/files >/tmp/compare 2>&1 || {
+            printf 'Storage comparison failed; preserved staging volume for inspection\n' >&2
+            exit 1
+          }
+          touch /data/RESTORED_VERIFIED
+        else
+          tar --compare --file storage.tar --directory /data/files >/tmp/compare 2>&1 || exit 1
+        fi
+        printf 'STORAGE_RESTORED_VERIFIED regular_files=%s\n' "$$(find /data/files -type f | wc -l | tr -d ' ')"
   postgres:
     image: postgis/postgis:17-3.7
     restart: unless-stopped
@@ -78,6 +118,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      storage-restore:
+        condition: service_completed_successfully
     environment:
       NODE_ENV: production
       PORT: 8080
@@ -111,3 +153,5 @@ volumes:
     name: control-g-native-secrets-20261202
   runtime_secrets:
     name: control-g-native-runtime-secrets-20261202
+  native_storage:
+    name: control-g-native-storage-20261202
