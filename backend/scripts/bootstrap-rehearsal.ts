@@ -72,7 +72,7 @@ async function run() {
     // migration owner and cannot read the archived raw authentication table.
     const runtime=new Pool({host:dbHost,port:5432,database:dbName,user:'control_g_runtime',password:runtimePassword,max:1,connectionTimeoutMillis:5000})
     try {
-      const permissions=await runtime.query<{safe:boolean;ready:boolean}>(`SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND NOT has_table_privilege(current_user,'auth.users','SELECT') AS safe,(data_verified AND files_verified AND authorization_verified AND client_compatibility_verified) AS ready FROM pg_roles r CROSS JOIN control_auth.migration_gate g WHERE r.rolname=current_user AND g.singleton`)
+      const permissions=await runtime.query<{safe:boolean;ready:boolean}>(`SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND NOT has_schema_privilege(current_user,n.oid,'USAGE') AND NOT has_table_privilege(current_user,c.oid,'SELECT') AS safe,(data_verified AND files_verified AND authorization_verified AND client_compatibility_verified) AS ready FROM pg_roles r CROSS JOIN control_auth.migration_gate g CROSS JOIN pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid AND c.relname='users' WHERE r.rolname=current_user AND g.singleton AND n.nspname='auth'`)
       if(!permissions.rows[0]?.safe||permissions.rows[0].ready) throw new Error('Runtime permissions or migration gate unsafe')
       const count=await runtime.query<{count:string}>('SELECT count(*)::text AS count FROM control_auth.active_accounts')
       if(count.rows[0]?.count!==totals.rows[0]?.accounts) throw new Error('Runtime account count mismatch')
