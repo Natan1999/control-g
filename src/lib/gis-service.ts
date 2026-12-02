@@ -5,6 +5,7 @@ import { extractAnswerCoordinates, geoJsonCoordinates, normalizeColor, parseGeoJ
 import { capturedGeometryFeature, geometryCaptureIsComplete } from '@/lib/geometry-capture'
 import { isOnline } from '@/lib/network'
 import { supabase } from '@/lib/supabase'
+import { useNativeBackend,nativeRequest } from '@/lib/native-client'
 import type { User } from '@/types'
 import type { CapturedGeometryValue, GeoDimensionValue, GeoJsonFeature, GeoJsonPosition, GeoRecord, MapDataset, MapLayer, SupportedGeoJson } from '@/types/gis'
 
@@ -193,6 +194,16 @@ function mapLayer(document: any): MapLayer {
 }
 
 async function loadJurisdictionDocuments(countryProfileId: string) {
+  if(useNativeBackend) {
+    const documents:any[]=[]
+    for(let offset=0;offset<10000;offset+=100) {
+      const result=await nativeRequest<{items:any[]}>(`/api/v1/geo/catalog/jurisdictions?countryProfileId=${encodeURIComponent(countryProfileId)}&limit=100&offset=${offset}`)
+      if(!Array.isArray(result.items)) throw new Error('Catálogo territorial incompleto.')
+      documents.push(...result.items)
+      if(result.items.length<100) break
+    }
+    return documents
+  }
   const pageSize = 1_000
   const maximum = 10_000
   const documents: any[] = []

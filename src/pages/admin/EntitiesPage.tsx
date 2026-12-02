@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
+import { useNativeBackend,nativeRequest } from '@/lib/native-client'
 import { buildMunicipalProvisionBundle, buildReviewProvisionBundle, generateDemoAccounts, generateReviewAccounts, type ProvisionAccount } from '@/lib/entity-provisioning'
 import { Plus, Building2, X, Search, MapPin, Calendar, Users, Mail, Hash, Globe2, ShieldCheck } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -258,7 +259,7 @@ export default function AdminEntitiesPage() {
       const territoryError = validateOperationTerritories(territories)
       if (territoryError) throw new Error(territoryError)
       const accounts: ProvisionAccount[] = demoMode ? demoAccounts.map((account,index) => index === 0 ? {...account,email:form.coordinator_email,password:form.coordinator_password,full_name:form.coordinator_name} : account) : [{key:'coordinator',email:form.coordinator_email,password:form.coordinator_password,full_name:form.coordinator_name,role:'coordinator'}]
-      const { error } = await supabase.rpc('provision_entity', {p_request_id:requestId.current, p_accounts:accounts, p_demo:demo, p_entity:{
+      const entityPayload={
         is_demo: demoMode,
         entity_kind: form.entity_kind,
         territories,
@@ -289,8 +290,14 @@ export default function AdminEntitiesPage() {
         families_per_municipality: form.families_per_municipality,
         status: 'active',
         created_by: form.coordinator_email,
-      }})
-      if (error) throw new Error(error.code === 'PGRST202' ? 'Falta aplicar la migración de creación de entidades en Supabase. No se creó ningún usuario ni entidad.' : error.message)
+      }
+      if(useNativeBackend) {
+        const {country_profile_id:_country,status:_status,created_by:_createdBy,...entity}=entityPayload
+        await nativeRequest('/api/v1/management/entities','POST',{requestId:requestId.current,entity,accounts,demo})
+      } else {
+        const {error}=await supabase.rpc('provision_entity',{p_request_id:requestId.current,p_accounts:accounts,p_demo:demo,p_entity:entityPayload})
+        if(error) throw new Error(error.code === 'PGRST202' ? 'Falta aplicar la migración de creación de entidades en Supabase. No se creó ningún usuario ni entidad.' : error.message)
+      }
       setCreatedAccounts(accounts)
       requestId.current = crypto.randomUUID()
 

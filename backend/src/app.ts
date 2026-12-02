@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { checkPassword, hashToken, newToken, validToken, type AuthRepository, type LoginAccount } from './auth.js'
 import type { FieldRepository } from './field.js'
 import { captureSchema } from './capture.js'
+import { provisionInput,teamAccountInput } from './organization.js'
 
 const credentials = z.object({
   email: z.string().trim().email().max(320).transform(value => value.toLowerCase()),
@@ -85,6 +86,55 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
   if (options.field) {
     const field=options.field
     const pagination=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),offset:z.coerce.number().int().min(0).max(100000).default(0)}).strict()
+    if(field.territorialCatalog) app.get('/api/v1/geo/catalog/:resource',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token),actor=await options.auth.session(digest)
+      if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+      const resource=z.object({resource:z.enum(['activities','families','form_responses','professional_assignments','map_layers','spatial_features','jurisdictions'])}).strict().safeParse(request.params)
+      const page=pagination.extend({countryProfileId:z.string().min(1).max(200).optional()}).strict().safeParse(request.query)
+      if(!resource.success||!page.success||(resource.data.resource==='jurisdictions')!==Boolean(page.data.countryProfileId)) return reply.code(400).send({error:'Consulta territorial no válida'})
+      if(resource.data.resource==='form_responses'&&actor.role!=='admin') return reply.code(403).send({error:'Acceso denegado'})
+      const items=await field.territorialCatalog!(digest,resource.data.resource,page.data.limit,page.data.offset,page.data.countryProfileId??null)
+      return items===null?reply.code(403).send({error:'Acceso denegado'}):{items,limit:page.data.limit,offset:page.data.offset}
+    })
+    if(field.provisionOrganization) app.post('/api/v1/management/entities',{bodyLimit:6500000,config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token),actor=await options.auth.session(digest)
+      if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+      if(actor.role!=='admin'||actor.entityId!==null) return reply.code(403).send({error:'Acceso denegado'})
+      const input=provisionInput.safeParse(request.body)
+      if(!input.success) return reply.code(422).send({error:'Datos de organización o equipo no válidos'})
+      try {
+        const result=await field.provisionOrganization!(digest,input.data)
+        return result?reply.code(201).send(result):reply.code(403).send({error:'Acceso denegado'})
+      } catch(error) {
+        const code=typeof error==='object'&&error&&'code'in error?error.code:null
+        if(code==='23505') return reply.code(409).send({error:'La organización o cuenta ya existe'})
+        if(['22023','23514','23503','22P02','P0001'].includes(String(code))) return reply.code(422).send({error:'No se pudo crear la organización. Revisa datos y catálogo territorial.'})
+        throw error
+      }
+    })
+    if(field.createTeamAccount) app.post('/api/v1/management/team',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token),actor=await options.auth.session(digest)
+      if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+      if(!['admin','coordinator'].includes(actor.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const input=teamAccountInput.safeParse(request.body)
+      if(!input.success) return reply.code(422).send({error:'Datos de usuario no válidos'})
+      if(actor.role==='coordinator'&&(actor.entityId!==input.data.entityId||input.data.role==='coordinator')) return reply.code(403).send({error:'Acceso denegado'})
+      try {
+        const result=await field.createTeamAccount!(digest,input.data)
+        return result?reply.code(201).send(result):reply.code(403).send({error:'Acceso denegado'})
+      } catch(error) {
+        const code=typeof error==='object'&&error&&'code'in error?error.code:null
+        if(code==='23505') return reply.code(409).send({error:'La cuenta ya existe'})
+        if(['22023','23514','23503','22P02','P0001'].includes(String(code))) return reply.code(422).send({error:'No se pudo crear la cuenta. Revisa los datos.'})
+        throw error
+      }
+    })
     if(field.managementCatalog) app.get('/api/v1/management/catalog/:resource',async(request,reply)=>{
       const token=request.cookies[cookieName]
       if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})

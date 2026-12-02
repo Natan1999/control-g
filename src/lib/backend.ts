@@ -127,14 +127,18 @@ function applyQueries(builder: any, instructions: QueryInstruction[]) {
 const nativeMode=()=>import.meta.env?.VITE_CONTROL_G_BACKEND==='native'
 const nativeManagementResources=new Set<string>([COLLECTION_IDS.ENTITIES,COLLECTION_IDS.USER_PROFILES,COLLECTION_IDS.FORMS,COLLECTION_IDS.ENTITY_MUNICIPALITIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.FORM_ASSIGNMENTS])
 const nativeEditorialResources=new Set<string>([COLLECTION_IDS.FORM_VERSIONS,COLLECTION_IDS.FORM_CHANGE_REQUESTS,COLLECTION_IDS.FORM_EDITORIAL_EVENTS])
+const nativeTerritorialResources=new Set<string>([COLLECTION_IDS.ACTIVITIES,COLLECTION_IDS.FAMILIES,COLLECTION_IDS.PROFESSIONAL_ASSIGNMENTS,COLLECTION_IDS.MAP_LAYERS,COLLECTION_IDS.SPATIAL_FEATURES])
 async function readNativeDocuments(collectionId:string, instructions:QueryInstruction[]) {
   const {nativeRequest,loadNativeFieldPackage,decorateNativeRow,NativeApiError}=await import('./native-client')
   let rows:Record<string,any>[]=[]
   try {
-    const management=collectionId===COLLECTION_IDS.COUNTRY_PROFILES||nativeEditorialResources.has(collectionId)||(nativeManagementResources.has(collectionId)&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin')
-    if(management) {
+    const adminResponses=collectionId===COLLECTION_IDS.FORM_RESPONSES&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin'
+    const territorial=adminResponses||nativeTerritorialResources.has(collectionId)
+    const management=!territorial&&(collectionId===COLLECTION_IDS.COUNTRY_PROFILES||nativeEditorialResources.has(collectionId)||(nativeManagementResources.has(collectionId)&&(await nativeRequest<{user:{role:string}}>('/api/v1/auth/session')).user.role==='admin'))
+    if(management||territorial) {
+      const prefix=territorial?'geo':'management'
       for(let offset=0;offset<100000;offset+=100) {
-        const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/management/catalog/${collectionId}?limit=100&offset=${offset}`)
+        const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/${prefix}/catalog/${collectionId}?limit=100&offset=${offset}`)
         if(!Array.isArray(page.items)) throw new BackendError('Catálogo no disponible.',503)
         rows.push(...page.items.map(decorateNativeRow))
         if(page.items.length<100) break
@@ -301,6 +305,11 @@ export const account = {
     name: string,
     options: ManagedUserOptions = {},
   ) {
+    if(nativeMode()) {
+      const {nativeRequest}=await import('./native-client')
+      const data=await nativeRequest<{user:{id:string;email:string;user_metadata?:{full_name?:string}}}>('/api/v1/management/team','POST',{email:email.trim().toLowerCase(),password,full_name:name.trim(),role:options.role||'professional',entityId:options.entityId??null})
+      return {$id:data.user.id,email:data.user.email,name:data.user.user_metadata?.full_name||name}
+    }
     const { data, error } = await supabase.rpc('admin_create_user', {
       p_email: email.trim().toLowerCase(),
       p_password: password,

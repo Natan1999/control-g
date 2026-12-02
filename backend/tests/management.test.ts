@@ -11,7 +11,7 @@ test('management catalog requires a valid role, restricts resource names and pag
   const calls:unknown[][]=[]
   const app=await createApp({auth,production:true,origin:'https://controlg.example.test',field:{assignedForms:async()=>[],managementCatalog:async(digest,resource,limit,offset)=>{
     calls.push([digest,resource,limit,offset]); return [{id:'synthetic'}]
-  },formEditorial:async(digest,input)=>{calls.push([digest,input]);return {status:'draft'}}}})
+  },formEditorial:async(digest,input)=>{calls.push([digest,input]);return {status:'draft'}},territorialCatalog:async()=>[],createTeamAccount:async()=>({user:{id:'fixture'}}),provisionOrganization:async()=>({entity_id:'fixture'})}})
   t.after(()=>app.close())
   const get=(resource:string,token?:string,query='')=>app.inject({method:'GET',url:`/api/v1/management/catalog/${resource}${query}`,headers:token?{cookie:`__Host-cg_session=${token}`}:{}})
   assert.equal((await get('entities')).statusCode,401)
@@ -32,4 +32,14 @@ test('management catalog requires a valid role, restricts resource names and pag
   assert.equal((await send(fieldToken,draft)).statusCode,403)
   assert.equal((await send(adminToken,{...draft,actorId:'other'})).statusCode,422)
   assert.equal((await send(adminToken,draft)).statusCode,200)
+  const geo=(resource:string,token:string,query='')=>app.inject({method:'GET',url:`/api/v1/geo/catalog/${resource}${query}`,headers:{cookie:`__Host-cg_session=${token}`}})
+  assert.equal((await geo('form_responses',fieldToken)).statusCode,403)
+  assert.equal((await geo('jurisdictions',fieldToken)).statusCode,400)
+  assert.equal((await geo('jurisdictions',fieldToken,'?countryProfileId=test')).statusCode,200)
+  assert.equal((await geo('activities',fieldToken,'?entity_id=other')).statusCode,400)
+  const teamInput={email:'fixture@example.test',password:'Synthetic-only-test!2026',full_name:'Fixture',role:'professional',entityId:'test'}
+  const team=(token:string,payload:unknown)=>app.inject({method:'POST',url:'/api/v1/management/team',headers:{origin:'https://controlg.example.test',cookie:`__Host-cg_session=${token}`},payload:payload as Record<string,unknown>})
+  assert.equal((await team(fieldToken,teamInput)).statusCode,403)
+  assert.equal((await team(adminToken,{...teamInput,role:'admin'})).statusCode,422)
+  assert.equal((await team(adminToken,teamInput)).statusCode,201)
 })

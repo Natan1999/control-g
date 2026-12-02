@@ -1,11 +1,15 @@
 import type { Pool } from 'pg'
 import type { CaptureInput, CaptureReceipt } from './capture.js'
+import type { ProvisionInput,TeamAccountInput } from './organization.js'
 
 export type CaptureResult = CaptureReceipt | {error: 'forbidden'|'invalid'|'conflict'|'version'|'assignment'}
 
 export interface FieldRepository {
   managementCatalog?(sessionDigest:Buffer,resource:string,limit:number,offset:number): Promise<unknown[]|null>
   formEditorial?(sessionDigest:Buffer,input:Record<string,unknown>): Promise<Record<string,unknown>|null>
+  provisionOrganization?(sessionDigest:Buffer,input:ProvisionInput): Promise<Record<string,unknown>|null>
+  createTeamAccount?(sessionDigest:Buffer,input:TeamAccountInput): Promise<Record<string,unknown>|null>
+  territorialCatalog?(sessionDigest:Buffer,resource:string,limit:number,offset:number,countryProfileId:string|null): Promise<unknown[]|null>
   assignedForms(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
   capture?(sessionDigest: Buffer, input: CaptureInput): Promise<CaptureResult>
   responses?(sessionDigest: Buffer, limit: number, offset: number): Promise<unknown[]>
@@ -26,6 +30,18 @@ export function postgresField(pool: Pool): FieldRepository {
     async formEditorial(sessionDigest,input) {
       const result=await pool.query<{document:Record<string,unknown>|null}>('SELECT control_auth.form_editorial($1,$2::jsonb) AS document',[sessionDigest,JSON.stringify(input)])
       return result.rows[0]?.document??null
+    },
+    async provisionOrganization(sessionDigest,input) {
+      const result=await pool.query<{document:Record<string,unknown>|null}>('SELECT control_auth.provision_organization($1,$2,$3::jsonb,$4::jsonb,$5::jsonb) AS document',[sessionDigest,input.requestId,JSON.stringify(input.entity),JSON.stringify(input.accounts),input.demo?JSON.stringify(input.demo):null])
+      return result.rows[0]?.document??null
+    },
+    async createTeamAccount(sessionDigest,input) {
+      const result=await pool.query<{document:Record<string,unknown>|null}>('SELECT control_auth.create_team_account($1,$2,$3,$4,$5,$6) AS document',[sessionDigest,input.email,input.password,input.full_name,input.role,input.entityId])
+      return result.rows[0]?.document??null
+    },
+    async territorialCatalog(sessionDigest,resource,limit,offset,countryProfileId) {
+      const result=await pool.query<{items:unknown[]|null}>('SELECT control_auth.territorial_catalog($1,$2,$3,$4,$5) AS items',[sessionDigest,resource,limit,offset,countryProfileId])
+      return result.rows[0]?.items??null
     },
     async assignedForms(sessionDigest,limit,offset) {
       const result=await pool.query<{forms:unknown[]}>('SELECT control_auth.assigned_forms($1,$2,$3) AS forms',[sessionDigest,limit,offset])
