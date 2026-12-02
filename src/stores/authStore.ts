@@ -39,7 +39,7 @@ interface AuthState {
   isLoading:       boolean
   error:           string | null
 
-  signIn:     (email: string, password: string) => Promise<void>
+  signIn:     (email: string, password: string, code?: string) => Promise<void>
   signOut:    () => Promise<void>
   restore:    () => Promise<void>
   clearError: () => void
@@ -55,10 +55,10 @@ export const useAuthStore = create<AuthState>()(
       isLoading:       false,
       error:           null,
 
-      signIn: async (email, password) => {
+      signIn: async (email, password, code) => {
         set({ isLoading: true, error: null })
         try {
-          const authUser = await backendLogin(email, password)
+          const authUser = await backendLogin(email, password, code)
           if (!authUser.profile) {
             throw new Error('Tu cuenta no tiene un perfil configurado. Contacta al administrador.')
           }
@@ -72,7 +72,7 @@ export const useAuthStore = create<AuthState>()(
           if (user.entityId) {
             await Promise.allSettled([
               updateLocalCache(user.entityId, user.id, user.role),
-              loadMapDataset(user),
+              ...(import.meta.env?.VITE_CONTROL_G_BACKEND!=='native'?[loadMapDataset(user)]:[]),
             ])
           }
         } catch (err) {
@@ -114,7 +114,7 @@ export const useAuthStore = create<AuthState>()(
             if (user.entityId) {
               void Promise.allSettled([
                 updateLocalCache(user.entityId, user.id, user.role),
-                loadMapDataset(user),
+                ...(import.meta.env?.VITE_CONTROL_G_BACKEND!=='native'?[loadMapDataset(user)]:[]),
               ])
             }
           } else {

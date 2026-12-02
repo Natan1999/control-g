@@ -12,6 +12,12 @@ export function ResponseOverview({ entityId, prefix }: { entityId?: string; pref
     if (!entityId) return
     async function load() {
       try {
+        if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+          const {nativeRequest}=await import('@/lib/native-client')
+          const overview=await nativeRequest<{total:number;approved:number;located:number;forms:{title:string;count:number}[]}>('/api/v1/field/overview')
+          if(!cancelled) setState(overview)
+          return
+        }
         const forms = await supabase.from('forms').select('id,title').eq('entity_id', entityId!)
         if (forms.error) throw forms.error
         const count = async (filter?: 'approved' | 'located', formId?: string) => {

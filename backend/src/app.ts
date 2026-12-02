@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit'
 import { z } from 'zod'
 import { checkPassword, hashToken, newToken, validToken, type AuthRepository, type LoginAccount } from './auth.js'
 import type { FieldRepository } from './field.js'
+import { captureSchema } from './capture.js'
 
 const credentials = z.object({
   email: z.string().trim().email().max(320).transform(value => value.toLowerCase()),
@@ -95,6 +96,60 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
       if(!params.success) return reply.code(400).send({error:'Paginación no válida'})
       const items=await field.assignedForms(digest,params.data.limit,params.data.offset)
       return {items,limit:params.data.limit,offset:params.data.offset}
+    })
+    if(field.profile) app.get('/api/v1/auth/profile',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const profile=await field.profile!(hashToken(token))
+      return profile?{profile}:reply.code(401).send({error:'Sesión no válida'})
+    })
+    if(field.package) app.get('/api/v1/field/package',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const account=await options.auth.session(digest)
+      if(!account) return reply.code(401).send({error:'Sesión no válida'})
+      if(!account.entityId||!['professional','coordinator','support'].includes(account.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const result=await field.package!(digest)
+      return result??reply.code(403).send({error:'Paquete no disponible'})
+    })
+    if(field.capture) app.post('/api/v1/field/captures',{bodyLimit:36*1024*1024,config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const account=await options.auth.session(digest)
+      if(!account) return reply.code(401).send({error:'Sesión no válida'})
+      if(account.role!=='professional'||!account.entityId) return reply.code(403).send({error:'Acceso denegado'})
+      const payload=captureSchema.safeParse(request.body)
+      if(!payload.success) return reply.code(422).send({error:'Captura o evidencia no válida; conserva la copia local'})
+      if(account.id!==payload.data.professionalId||account.entityId!==payload.data.entityId) return reply.code(403).send({error:'La captura pertenece a otra cuenta'})
+      const result=await field.capture!(digest,payload.data)
+      if('error' in result) {
+        const status=result.error==='forbidden'||result.error==='assignment'?403:result.error==='conflict'?409:422
+        return reply.code(status).send({error:'No se confirmó la captura; conserva la copia local',code:result.error})
+      }
+      return reply.code(result.duplicate?200:201).send(result)
+    })
+    if(field.responses) app.get('/api/v1/field/responses',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const account=await options.auth.session(digest)
+      if(!account) return reply.code(401).send({error:'Sesión no válida'})
+      if(!account.entityId||!['professional','coordinator','support'].includes(account.role)) return reply.code(403).send({error:'Acceso denegado'})
+      const params=pagination.safeParse(request.query)
+      if(!params.success) return reply.code(400).send({error:'Paginación no válida'})
+      const items=await field.responses!(digest,params.data.limit,params.data.offset)
+      return {items,limit:params.data.limit,offset:params.data.offset}
+    })
+    if(field.overview) app.get('/api/v1/field/overview',async(request,reply)=>{
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+      const digest=hashToken(token)
+      const profile=await options.auth.session(digest)
+      if(!profile) return reply.code(401).send({error:'Sesión no válida'})
+      if(!profile.entityId||!['coordinator','support'].includes(profile.role)) return reply.code(403).send({error:'Acceso denegado'})
+      return (await field.overview!(digest))??reply.code(403).send({error:'Acceso denegado'})
     })
   }
   return app

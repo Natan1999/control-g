@@ -75,7 +75,37 @@ function isDuplicate(error: unknown) {
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Error de comunicación con Supabase.'
+  return error instanceof Error ? error.message : 'Error de comunicación con el servidor.'
+}
+
+async function syncNativeCaptures(): Promise<string[]> {
+  const { nativeRequest, submitNativeCapture } = await import('./native-client')
+  const { user }=await nativeRequest<{user:{id:string;entityId:string|null;role:string}}>('/api/v1/auth/session')
+  if(user.role!=='professional'||!user.entityId) return ['Las capturas requieren la sesión de su profesional propietario.']
+  const errors: string[]=[]
+  const pending=await localDB.formResponses.where('status').equals('completed').toArray()
+  for(const response of pending) {
+    if(response.entityId!==user.entityId||response.professionalId!==user.id) {
+      errors.push('Hay capturas de otra cuenta que se conservan en el dispositivo.')
+      continue
+    }
+    try {
+      const media=await localDB.mediaQueue.where('activityLocalId').equals(response.localId).toArray()
+      await submitNativeCapture(response,media)
+      // Outbox acknowledgement is atomic with all evidence acknowledgements;
+      // if the app dies first, the exact same capture is retried.
+      await localDB.transaction('rw',localDB.formResponses,localDB.mediaQueue,async()=>{
+        for(const item of media) await localDB.mediaQueue.update(item.id,{status:'uploaded',remotePath:`${response.entityId}/${response.professionalId}/${item.id}/native`,lastError:''})
+        await localDB.formResponses.update(response.localId,{status:'synced',updatedAt:Date.now(),lastError:''})
+      })
+    } catch(error) {
+      const message=errorMessage(error)
+      await localDB.formResponses.update(response.localId,{retryCount:(response.retryCount||0)+1,lastError:message,updatedAt:Date.now()})
+      errors.push(`Formulario pendiente: ${message}`)
+    }
+  }
+  if(await localDB.activities.filter(item=>item.status!=='synced').count() || JSON.parse(localStorage.getItem('cg_offline_queue')||'[]').length) errors.push('Las actividades anteriores se conservan para la migración de su contrato.')
+  return errors
 }
 
 async function syncLegacyQueue(): Promise<string[]> {
@@ -303,10 +333,14 @@ async function runSyncQueue(): Promise<SyncResult> {
   store.setStatus('syncing')
   const errors: string[] = []
   try {
-    errors.push(...await syncLegacyQueue())
-    errors.push(...await syncMediaQueue())
-    errors.push(...await syncActivities())
-    errors.push(...await syncFormResponses())
+    if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+      errors.push(...await syncNativeCaptures())
+    } else {
+      errors.push(...await syncLegacyQueue())
+      errors.push(...await syncMediaQueue())
+      errors.push(...await syncActivities())
+      errors.push(...await syncFormResponses())
+    }
   } catch (error) {
     errors.push(errorMessage(error))
   }
@@ -357,6 +391,18 @@ function assignmentIsCurrent(assignment: any) {
 export async function updateLocalCache(entityId?: string, professionalId?: string, role?: string) {
   if (!(await isOnline()) || !entityId) return
   try {
+    if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+      if(role!=='professional'||!professionalId) return
+      const { loadNativeFieldPackage } = await import('./native-client')
+      const pack=await loadNativeFieldPackage()
+      if(pack.entity?.id!==entityId||pack.assignments.some(item=>item.professional_id!==professionalId||item.entity_id!==entityId)||pack.forms.some(item=>item.entity_id!==entityId)||pack.families.some(item=>item.entity_id!==entityId||item.professional_id!==professionalId)||pack.municipalities.some(item=>item.entity_id!==entityId)) throw new Error('Paquete de campo no corresponde a esta sesión.')
+      localStorage.setItem(`cg_operation_profile_${entityId}`,JSON.stringify(organizationCacheValue(pack.entity)))
+      localStorage.setItem(`cg_form_assignments_${entityId}_${professionalId}`,JSON.stringify(pack.assignments))
+      localStorage.setItem(`cg_families_${entityId}`,JSON.stringify(pack.families))
+      localStorage.setItem(`cg_municipalities_${entityId}`,JSON.stringify(pack.municipalities))
+      localStorage.setItem(`cg_forms_${entityId}`,JSON.stringify(pack.forms))
+      return
+    }
     const [families, municipalities, entity] = await Promise.all([
       databases.listDocuments(DATABASE_ID, COLLECTION_IDS.FAMILIES, [
         Query.equal('entity_id', entityId), Query.limit(2000),

@@ -1,0 +1,50 @@
+import { randomUUID, randomBytes, createHash } from 'node:crypto'
+import assert from 'node:assert/strict'
+import type { PoolClient } from 'pg'
+import { captureSchema } from '../src/capture.js'
+
+// Exercise the actual restored schema and restricted runtime role. Everything
+// inserted is synthetic and rolled back, even on failure. Never run on the source.
+export async function verifyCaptureRehearsal(db:PoolClient) {
+  const tenant=randomUUID(), otherTenant=randomUUID(), form=randomUUID(), unassigned=randomUUID(), local=randomUUID(), photo=randomUUID()
+  const professional=randomUUID(), coordinator=randomUUID(), other=randomUUID()
+  const fieldToken=randomBytes(32), coordToken=randomBytes(32), otherToken=randomBytes(32)
+  const definition=JSON.stringify([{id:'p1',title:'Synthetic',fields:[{id:'note',type:'text'},{id:'photo',type:'photo'}]}])
+  await db.query('BEGIN')
+  try {
+    const guard=await db.query<{safe:boolean}>(`SELECT current_database()='control_g_rehearsal_20261202' AND NOT (data_verified AND files_verified AND authorization_verified AND client_compatibility_verified) AS safe FROM control_auth.migration_gate WHERE singleton`)
+    assert.equal(guard.rows[0]?.safe,true)
+    for(const id of [tenant,otherTenant]) await db.query(`INSERT INTO public.entities(id,name,contract_number,department,period_start,period_end,require_mfa_for_privileged) VALUES($1,'Native rehearsal fixture',$1,'Fixture',current_date-1,current_date+1,false)`,[id])
+    for(const [id,entity,role,token] of [[professional,tenant,'professional',fieldToken],[coordinator,tenant,'coordinator',coordToken],[other,otherTenant,'coordinator',otherToken]] as const) {
+      const email=`${id}@native-fixture.invalid`
+      await db.query(`INSERT INTO auth.users(instance_id,id,aud,role,email,encrypted_password,email_confirmed_at,confirmation_token,recovery_token,email_change_token_new,email_change,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,phone_change,phone_change_token,email_change_token_current,email_change_confirm_status,reauthentication_token,is_sso_user,is_anonymous) VALUES('00000000-0000-0000-0000-000000000000',$1,'authenticated','authenticated',$2,'',now(),'','','','','{}','{}',now(),now(),'','','',0,'',false,false)`,[id,email])
+      await db.query(`INSERT INTO public.user_profiles(user_id,entity_id,full_name,email,role,status,must_change_password) VALUES($1,$2,'Synthetic account',$3,$4,'active',false)`,[id,entity,email,role])
+      await db.query(`INSERT INTO control_auth.sessions(token_hash,account_id,aal,expires_at) VALUES($1,$2,1,now()+interval '10 minutes')`,[token,id])
+    }
+    for(const id of [form,unassigned]) await db.query(`INSERT INTO public.forms(id,entity_id,title,type,definition,status) VALUES($1,$2,'Synthetic form','ex_ante',$3,'published')`,[id,tenant,definition])
+    await db.query(`INSERT INTO public.form_assignments(entity_id,form_id,professional_id,starts_at) VALUES($1,$2,$3,now()-interval '1 hour')`,[tenant,form,professional])
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=','base64')
+    const payload=captureSchema.parse({localId:local,formId:form,entityId:tenant,professionalId:professional,familyId:null,municipalityId:null,formVersion:1,capturedAt:new Date().toISOString(),latitude:10.4,longitude:-75.5,answers:{note:'Synthetic offline',photo:{pendingMediaId:photo}},media:[{id:photo,fieldId:'photo',mimeType:'image/png',sha256:createHash('sha256').update(png).digest('hex'),data:png.toString('base64')}]})
+    await db.query('SET LOCAL ROLE control_g_runtime')
+    const pack=(await db.query<{value:any}>('SELECT control_auth.field_package($1) AS value',[fieldToken])).rows[0]?.value
+    assert.deepEqual(pack.forms.map((f:{id:string})=>f.id),[form])
+    const submit=async (token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.capture_response($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value
+    assert.equal((await submit(fieldToken,{...payload,formId:unassigned})).error,'assignment')
+    assert.equal((await submit(otherToken,payload)).error,'forbidden')
+    const first=await submit(fieldToken,payload)
+    assert.equal(first.status,'synced');assert.equal(first.duplicate,false)
+    const again=await submit(fieldToken,payload)
+    assert.equal(again.id,first.id);assert.equal(again.duplicate,true)
+    assert.equal((await submit(fieldToken,{...payload,answers:{...payload.answers,note:'Changed'}})).error,'conflict')
+    const responses=async (token:Buffer)=>(await db.query<{value:any[]}>('SELECT control_auth.responses_for_session($1,100,0) AS value',[token])).rows[0]?.value??[]
+    assert.equal((await responses(coordToken)).filter(r=>r.local_id===local).length,1)
+    assert.equal((await responses(otherToken)).length,0)
+    await db.query('RESET ROLE')
+    const persisted=await db.query<{responses:string;files:string;bytes:Buffer;completed:number}>(`SELECT (select count(*) from public.form_responses where local_id=$1)::text as responses,(select count(*) from public.evidence_files where parent_local_id=$1)::text as files,(select bytes from control_auth.evidence_bytes where evidence_id=$2) as bytes,(select completed_count from public.form_assignments where form_id=$3 and professional_id=$4) as completed`,[local,photo,form,professional])
+    const row=persisted.rows[0]!
+    assert.equal(row.responses,'1');assert.equal(row.files,'1');assert.deepEqual(row.bytes,png);assert.equal(row.completed,1)
+  } finally {await db.query('ROLLBACK')}
+  const remaining=await db.query<{count:string}>('SELECT count(*)::text AS count FROM public.entities WHERE id IN ($1,$2)',[tenant,otherTenant])
+  assert.equal(remaining.rows[0]?.count,'0')
+  console.log(JSON.stringify({status:'CAPTURE_TRANSACTION_VERIFIED',synthetic:true,rollback:true,duplicate:false,coordination:true,tenantIsolation:true,evidenceIntegrity:true}))
+}

@@ -20,6 +20,7 @@ const ROLE_ROUTES: Record<UserRole, string> = {
 export default function LoginPage() {
   const [email, setEmail]               = useState('')
   const [password, setPassword]         = useState('')
+  const [mfaCode, setMfaCode]           = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [searchParams] = useSearchParams()
 
@@ -59,7 +60,7 @@ export default function LoginPage() {
     clearError()
 
     try {
-      await signIn(email, password)
+      await signIn(email, password, mfaCode || undefined)
       // Éxito: limpiar contadores
       localStorage.removeItem('cg_login_attempts')
       localStorage.removeItem('cg_login_blocked_until')
@@ -229,6 +230,13 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+
+            {import.meta.env?.VITE_CONTROL_G_BACKEND==='native' && (
+              <div>
+                <label htmlFor="login-mfa" className="block text-sm font-semibold text-foreground">Código de autenticación (si aplica)</label>
+                <input id="login-mfa" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={mfaCode} onChange={event=>setMfaCode(event.target.value.replace(/\D/g,''))} className="mt-2 w-full rounded-xl border border-input bg-muted/30 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/30" disabled={isBlocked} />
+              </div>
+            )}
 
             {/* Aviso de intentos previos (2 intentos, antes del bloqueo) */}
             {attempts >= 2 && !isBlocked && (

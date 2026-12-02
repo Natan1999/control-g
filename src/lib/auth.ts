@@ -67,30 +67,62 @@ async function toAuthUser(user: SupabaseUser): Promise<AuthUser> {
   }
 }
 
-export async function login(email: string, password: string): Promise<AuthUser> {
+async function nativeUser(): Promise<AuthUser> {
+  const {nativeRequest}=await import('./native-client')
+  const {user}=await nativeRequest<{user:{id:string;email:string;fullName:string;role:UserRole;entityId:string|null}}>('/api/v1/auth/session')
+  const {profile}=await nativeRequest<{profile:Record<string,any>}>('/api/v1/auth/profile')
+  if(profile.user_id!==user.id||profile.entity_id!==user.entityId||profile.role!==user.role) throw new Error('El perfil no corresponde a la sesión.')
+  return {$id:user.id,email:user.email,name:user.fullName,emailVerification:true,profile:mapProfile(profile)}
+}
+
+export async function login(email: string, password: string, code?: string): Promise<AuthUser> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    const {nativeRequest}=await import('./native-client')
+    await nativeRequest('/api/v1/auth/login','POST',{email:email.trim().toLowerCase(),password,...(code?{code}:{})})
+    return nativeUser()
+  }
   const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password })
   if (error || !data.user) throw mapAuthError(error)
   return toAuthUser(data.user)
 }
 
 export async function logout(): Promise<void> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    const {nativeRequest}=await import('./native-client')
+    await nativeRequest('/api/v1/auth/logout','POST')
+    return
+  }
   const { error } = await supabase.auth.signOut()
   if (error) throw mapAuthError(error)
 }
 
 export async function getCurrentUser(): Promise<AuthUser> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') return nativeUser()
   const { data, error } = await supabase.auth.getUser()
   if (error || !data.user) throw mapAuthError(error || new Error('No existe una sesión activa.'))
   return toAuthUser(data.user)
 }
 
 export async function getSession(): Promise<AuthUser | null> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    try { return await nativeUser() }
+    catch(error) {
+      const {NativeApiError}=await import('./native-client')
+      if(error instanceof NativeApiError&&error.status===401) return null
+      throw error
+    }
+  }
   const { data, error } = await supabase.auth.getSession()
   if (error || !data.session?.user) return null
   return toAuthUser(data.session.user)
 }
 
 export async function getUserProfile(userId: string): Promise<UserProfile> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    const current=await nativeUser()
+    if(current.$id!==userId||!current.profile) throw new BackendError('Perfil no disponible.',403)
+    return current.profile
+  }
   const { data, error } = await supabase.from('user_profiles').select('*').eq('user_id', userId).single()
   if (error || !data) throw new BackendError('Tu cuenta no tiene un perfil configurado.', error?.code || 404)
   return mapProfile(data)
@@ -100,12 +132,14 @@ export async function updateProfile(
   profileId: string,
   data: Partial<Pick<UserProfile, 'full_name' | 'phone' | 'avatar_url' | 'signature_url' | 'last_seen_at' | 'last_sync_at'>>,
 ): Promise<UserProfile> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') throw new BackendError('La edición de perfil aún no está habilitada en la migración.',503)
   const { data: updated, error } = await supabase.from('user_profiles').update(data).eq('id', profileId).select('*').single()
   if (error) throw new BackendError(error.message, error.code)
   return mapProfile(updated)
 }
 
 export async function updatePassword(currentPassword: string, newPassword: string): Promise<void> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') throw new BackendError('El cambio de contraseña aún no está habilitado en la migración.',503)
   const { data: current, error: currentError } = await supabase.auth.getUser()
   const email = current.user?.email
   if (currentError || !email) throw mapAuthError(currentError || new Error('No existe una sesión activa.'))
@@ -121,6 +155,7 @@ export async function updatePassword(currentPassword: string, newPassword: strin
 }
 
 export async function completePasswordRecovery(newPassword: string): Promise<void> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') throw new BackendError('La recuperación aún no está habilitada en la migración.',503)
   const { data, error: sessionError } = await supabase.auth.getSession()
   if (sessionError || !data.session) {
     throw new Error('El enlace de recuperación no es válido o ya venció. Solicita uno nuevo.')
@@ -130,6 +165,7 @@ export async function completePasswordRecovery(newPassword: string): Promise<voi
 }
 
 export async function sendPasswordRecovery(email: string, redirectUrl: string): Promise<void> {
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') throw new BackendError('La recuperación aún no está habilitada en la migración.',503)
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: redirectUrl })
   if (error) throw mapAuthError(error)
 }

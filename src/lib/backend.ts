@@ -124,8 +124,44 @@ function applyQueries(builder: any, instructions: QueryInstruction[]) {
   return query.range(0, limit - 1)
 }
 
+const nativeMode=()=>import.meta.env?.VITE_CONTROL_G_BACKEND==='native'
+async function readNativeDocuments(collectionId:string, instructions:QueryInstruction[]) {
+  const {nativeRequest,loadNativeFieldPackage,decorateNativeRow,NativeApiError}=await import('./native-client')
+  let rows:Record<string,any>[]=[]
+  try {
+    if(collectionId===COLLECTION_IDS.FORM_RESPONSES) {
+      for(let offset=0;offset<100000;offset+=100) {
+        const page=await nativeRequest<{items:Record<string,any>[]}>(`/api/v1/field/responses?limit=100&offset=${offset}`)
+        rows.push(...page.items.map(decorateNativeRow))
+        if(page.items.length<100) break
+        if(offset===99900) throw new BackendError('Demasiadas respuestas para esta consulta; se necesita paginación.',422)
+      }
+    } else {
+      const pack=await loadNativeFieldPackage()
+      const sources:Record<string,Record<string,any>[]>={entities:[pack.entity],families:pack.families,entity_municipalities:pack.municipalities,forms:pack.forms,form_assignments:pack.assignments,observations:pack.observations,user_profiles:pack.team}
+      if(!Object.prototype.hasOwnProperty.call(sources,collectionId)) throw new BackendError('Este recurso aún no está habilitado en el backend propio.',503)
+      rows=sources[collectionId]
+    }
+  } catch(error) {
+    if(error instanceof NativeApiError) throw new BackendError(error.message,error.status)
+    throw error
+  }
+  let limit=100
+  for(const query of instructions) {
+    if(query.kind==='equal') rows=rows.filter(row=>Array.isArray(query.value)?query.value.includes(row[columnName(query.field)]):row[columnName(query.field)]===query.value)
+    if(query.kind==='limit') limit=Math.max(1,query.value)
+    if(query.kind==='order') rows.sort((a,b)=>String(a[columnName(query.field)]??'').localeCompare(String(b[columnName(query.field)]??''))*(query.ascending?1:-1))
+  }
+  return {documents:rows.slice(0,limit),total:rows.length}
+}
+
+function requireLegacyBackend() {
+  if(nativeMode()) throw new BackendError('Esta operación aún no está habilitada en el backend propio.',503)
+}
+
 export const databases = {
   async listDocuments(_databaseId: string, collectionId: string, queries: QueryInstruction[] = []) {
+    if(nativeMode()) return readNativeDocuments(collectionId,queries)
     const base = supabase.from(collectionId).select('*', { count: 'exact' })
     const { data, error, count } = await applyQueries(base, queries)
     if (error) throwBackendError(error)
@@ -136,6 +172,11 @@ export const databases = {
   },
 
   async getDocument(_databaseId: string, collectionId: string, documentId: string) {
+    if(nativeMode()) {
+      const {documents}=await readNativeDocuments(collectionId,[Query.equal('$id',documentId),Query.limit(1)])
+      if(!documents[0]) throw new BackendError('Registro no disponible.',404)
+      return decorateDocument(documents[0])
+    }
     const { data, error } = await supabase.from(collectionId).select('*').eq('id', documentId).single()
     if (error) throwBackendError(error)
     return decorateDocument(data)
@@ -147,6 +188,7 @@ export const databases = {
     documentId: string,
     data: Record<string, unknown>,
   ) {
+    requireLegacyBackend()
     const id = documentId === 'unique()' ? ID.unique() : documentId
     const payload = { id, ...cleanPayload(data) }
     const { data: created, error } = await supabase.from(collectionId).insert(payload).select('*').single()
@@ -160,6 +202,7 @@ export const databases = {
     documentId: string,
     data: Record<string, unknown>,
   ) {
+    requireLegacyBackend()
     const { data: updated, error } = await supabase
       .from(collectionId)
       .update(cleanPayload(data))
@@ -171,6 +214,7 @@ export const databases = {
   },
 
   async deleteDocument(_databaseId: string, collectionId: string, documentId: string) {
+    requireLegacyBackend()
     const { error } = await supabase.from(collectionId).delete().eq('id', documentId)
     if (error) throwBackendError(error)
     return {}
@@ -183,6 +227,7 @@ function safeFilename(name: string) {
 
 export const storage = {
   async createFile(bucketId: string, fileId: string, file: File | Blob, expectedOwner?: { entityId: string; professionalId: string }) {
+    requireLegacyBackend()
     const { data: authData } = await supabase.auth.getUser()
     if (!authData.user) throw new BackendError('Debes iniciar sesión para subir archivos.', 401)
     const { data: profile } = await supabase
@@ -209,6 +254,7 @@ export const storage = {
   },
 
   async createSignedUrl(bucketId: string, path: string, expiresIn = 3600) {
+    requireLegacyBackend()
     const { data, error } = await supabase.storage.from(bucketId).createSignedUrl(path, expiresIn)
     if (error) throw new BackendError(error.message, 500)
     return data.signedUrl

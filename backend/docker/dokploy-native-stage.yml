@@ -140,6 +140,17 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     networks: [native_private]
+  frontend:
+    build:
+      context: ../..
+      dockerfile: backend/docker/Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [native_private]
 networks:
   native_private:
     internal: true

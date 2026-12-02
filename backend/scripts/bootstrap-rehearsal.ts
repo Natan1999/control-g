@@ -2,6 +2,7 @@ import { mkdir,readFile,writeFile,chmod,chown,stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { Pool } from 'pg'
 import { encryptFactor,decryptFactor } from '../src/mfa.js'
+import { verifyCaptureRehearsal } from './verify-capture-rehearsal.js'
 
 const dbName='control_g_rehearsal_20261202'
 const runtimeDir='/run/controlg-runtime'
@@ -39,6 +40,11 @@ async function run() {
       const migration=await readFile(new URL('../../migrations/002_restored_identity.sql',import.meta.url),'utf8')
       await db.query(migration)
     }
+    const captureGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.capture_response(bytea,jsonb)') IS NOT NULL AS installed")
+    if(!captureGuard.rows[0]?.installed) {
+      const captureMigration=await readFile(new URL('../../migrations/003_capture_outbox.sql',import.meta.url),'utf8')
+      await db.query(captureMigration)
+    }
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
     if(!role.rows[0]?.exists) {
@@ -53,7 +59,7 @@ async function run() {
       GRANT INSERT ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(revoked_at) ON control_auth.sessions TO control_g_runtime;
       GRANT UPDATE(last_step) ON control_auth.totp_factors TO control_g_runtime;
-      GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer) TO control_g_runtime;`)
+      GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer),control_auth.capture_response(bytea,jsonb),control_auth.responses_for_session(bytea,integer,integer),control_auth.profile_for_session(bytea),control_auth.field_package(bytea),control_auth.response_overview(bytea) TO control_g_runtime;`)
     const factors=await db.query<{id:string;user_id:string;factor_type:string;secret:string}>(`SELECT id,user_id,factor_type::text,secret FROM auth.mfa_factors WHERE status='verified' ORDER BY id`)
     for(const f of factors.rows) {
       if(f.factor_type!=='totp'||!(/^[A-Z2-7]+=*$/).test(f.secret)) throw new Error('Unsupported verified factor')
@@ -78,6 +84,7 @@ async function run() {
       if(count.rows[0]?.count!==totals.rows[0]?.accounts) throw new Error('Runtime account count mismatch')
       console.log(JSON.stringify({accounts:count.rows[0]?.count,encryptedFactors:factors.rowCount,sourceDetached:true,productionReady:false,status:'native_rehearsal_initialized'}))
     } finally {await runtime.end()}
+    await verifyCaptureRehearsal(db)
   } finally {
     mfaKey.fill(0)
     await db.query('ROLLBACK').catch(()=>{})
@@ -85,4 +92,4 @@ async function run() {
   }
   if((await stat(`${runtimeDir}/pg-runtime`)).mode&0o077) throw new Error('Runtime secret permissions unsafe')
 }
-run().catch(()=>{console.error('Native rehearsal initialization failed; production remains blocked.');process.exitCode=1})
+run().catch(error=>{console.error(JSON.stringify({status:'native_rehearsal_failed',code:typeof error==='object'&&error&&'code'in error?String(error.code).slice(0,40):'verification_failed'}));process.exitCode=1})

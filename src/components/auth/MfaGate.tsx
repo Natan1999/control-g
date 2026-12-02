@@ -111,6 +111,15 @@ export function MfaGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true
     void (async () => {
+      if (import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+        if(!user||user.role==='professional') { if(active) setState('allowed');return }
+        try {
+          const {nativeRequest}=await import('@/lib/native-client')
+          const session=await nativeRequest<{user:{id:string;role:string}}>('/api/v1/auth/session')
+          if(active) setState(session.user.id===user.id&&session.user.role===user.role?'allowed':'required')
+        } catch { if(active) setState('required') }
+        return
+      }
       if (!user || user.role === 'professional') {
         if (active) setState('allowed')
         return
@@ -137,6 +146,7 @@ export function MfaGate({ children }: { children: React.ReactNode }) {
   }, [user])
 
   if (state === 'checking') return <div className="min-h-screen grid place-items-center bg-slate-100 text-sm font-bold text-slate-500"><Loader2 className="animate-spin" /></div>
+  if (state === 'required' && import.meta.env?.VITE_CONTROL_G_BACKEND==='native') return <main className="min-h-screen grid place-items-center p-6 bg-slate-100"><section className="rounded-xl bg-white p-6 max-w-sm"><p role="alert">Conéctate e inicia sesión nuevamente con tu segundo factor.</p><button type="button" className="mt-4 font-bold underline" onClick={()=>void useAuthStore.getState().signOut()}>Cerrar sesión</button></section></main>
   if (state === 'required') return <MfaChallenge onVerified={() => setState('allowed')} />
   return <>{children}</>
 }
