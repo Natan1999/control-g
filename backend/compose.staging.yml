@@ -21,7 +21,9 @@ services:
       retries: 12
     networks: [private]
   api:
-    build: .
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     depends_on:
       postgres:

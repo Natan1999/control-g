@@ -25,6 +25,13 @@ function apiOrigin() {
 
 async function requestAi(method: 'GET' | 'POST', body?: AiFormRequest, signal?: AbortSignal) {
   if (!navigator.onLine) throw new Error('La creación con IA necesita internet. Los formularios ya descargados siguen disponibles para captura offline.')
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    const {nativeRequest}=await import('./native-client')
+    if(signal?.aborted) throw signal.reason
+    const result=await nativeRequest<any>('/api/v1/forms/ai',method,body)
+    if(signal?.aborted) throw signal.reason
+    return result
+  }
   const { data } = await supabase.auth.getSession()
   if (!data.session?.access_token) throw new Error('Inicia sesión nuevamente para usar el asistente.')
   let response: Response

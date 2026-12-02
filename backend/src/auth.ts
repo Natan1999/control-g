@@ -14,6 +14,7 @@ export interface AuthRepository {
   session(tokenHash: Buffer): Promise<Profile | null>
   revokeSession(tokenHash: Buffer): Promise<void>
   ready(): Promise<boolean>
+  changePassword?(sessionDigest:Buffer,oldHash:string,newHash:string):Promise<boolean>
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token, 'utf8').digest()
@@ -59,6 +60,10 @@ export function postgresAuth(pool: Pool, mfaKey?: Buffer): AuthRepository {
     },
     async revokeSession(tokenHash) {
       await pool.query('UPDATE control_auth.sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL', [tokenHash])
+    },
+    async changePassword(sessionDigest,oldHash,newHash) {
+      const result=await pool.query<{changed:boolean}>('SELECT control_auth.change_own_password($1,$2,$3) AS changed',[sessionDigest,oldHash,newHash])
+      return result.rows[0]?.changed===true
     },
     async ready() {
       const result = await pool.query<{ ready: boolean }>('SELECT data_verified AND files_verified AND authorization_verified AND client_compatibility_verified AS ready FROM control_auth.migration_gate WHERE singleton')

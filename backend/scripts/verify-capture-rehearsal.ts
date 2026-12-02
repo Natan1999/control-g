@@ -2,6 +2,7 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import type { PoolClient } from 'pg'
 import { captureSchema } from '../src/capture.js'
+import { hash } from 'bcryptjs'
 
 // Exercise the actual restored schema and restricted runtime role. Everything
 // inserted is synthetic and rolled back, even on failure. Never run on the source.
@@ -68,12 +69,25 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
     assert.equal(await createTeam(coordToken,'professional',otherTenant),null)
     assert.equal(await createTeam(coordToken,'coordinator',tenant),null)
     assert.equal(await createTeam(coordToken,'admin',tenant),null)
-    assert.equal((await createTeam(coordToken,'professional',tenant)).user.email,teamEmail)
+    const member=(await createTeam(coordToken,'professional',tenant)).user
+    assert.equal(member.email,teamEmail)
+    const memberToken=randomBytes(32),memberOtherToken=randomBytes(32)
+    for(const token of [memberToken,memberOtherToken]) await db.query("INSERT INTO control_auth.sessions(token_hash,account_id,aal,expires_at) VALUES($1,$2,1,now()+interval '10 minutes')",[token,member.id])
+    const old=(await db.query<{password_hash:string}>('SELECT password_hash FROM control_auth.active_accounts WHERE id=$1',[member.id])).rows[0]!.password_hash
+    const next=await hash('Another-synthetic-only-fixture!2026',12)
+    const changePassword=async(token:Buffer,oldHash:string)=>(await db.query<{changed:boolean}>('SELECT control_auth.change_own_password($1,$2,$3) AS changed',[token,oldHash,next])).rows[0]?.changed
+    assert.equal(await changePassword(fieldToken,old),false)
+    assert.equal(await changePassword(memberToken,old),true)
+    assert.equal((await db.query<{revoked:boolean}>('SELECT revoked_at IS NOT NULL AS revoked FROM control_auth.sessions WHERE token_hash=$1',[memberOtherToken])).rows[0]?.revoked,true)
     const geo=async(token:Buffer,resource:string)=>(await db.query<{value:any}>('SELECT control_auth.territorial_catalog($1,$2,100,0,null) AS value',[token,resource])).rows[0]?.value
     assert.ok((await geo(coordToken,'map_layers')).some((item:{id:string})=>item.id===layer))
     assert.equal((await geo(otherToken,'map_layers')).some((item:{id:string})=>item.id===layer),false)
     assert.equal(await geo(fieldToken,'form_responses'),null)
     assert.ok(Array.isArray(await geo(fieldToken,'activities')))
+    const aiQuota=async(token:Buffer,entity:string)=>(await db.query<{allowed:boolean}>('SELECT control_auth.reserve_form_ai($1,$2) AS allowed',[token,entity])).rows[0]?.allowed
+    assert.equal(await aiQuota(fieldToken,tenant),false)
+    assert.equal(await aiQuota(otherToken,tenant),false)
+    assert.equal(await aiQuota(coordToken,tenant),true)
     const assignmentId=randomUUID()
     const assign=async(token:Buffer,input:unknown)=>(await db.query<{value:any}>('SELECT control_auth.mutate_assignment($1,$2::jsonb) AS value',[token,JSON.stringify(input)])).rows[0]?.value
     const assignment={resource:'form_assignments',operation:'create',id:assignmentId,data:{entity_id:tenant,form_id:draft.form_id,professional_id:professional,status:'active'}}
@@ -111,5 +125,5 @@ export async function verifyCaptureRehearsal(db:PoolClient) {
   } finally {await db.query('ROLLBACK')}
   const remaining=await db.query<{count:string}>('SELECT count(*)::text AS count FROM public.entities WHERE id IN ($1,$2)',[tenant,otherTenant])
   assert.equal(remaining.rows[0]?.count,'0')
-  console.log(JSON.stringify({status:'CAPTURE_TRANSACTION_VERIFIED',synthetic:true,rollback:true,duplicate:false,coordination:true,tenantIsolation:true,evidenceIntegrity:true,managementCatalog:true,editorial:true,organizationProvisioning:true,territorialCatalog:true,assignments:true}))
+  console.log(JSON.stringify({status:'CAPTURE_TRANSACTION_VERIFIED',synthetic:true,rollback:true,duplicate:false,coordination:true,tenantIsolation:true,evidenceIntegrity:true,managementCatalog:true,editorial:true,organizationProvisioning:true,territorialCatalog:true,assignments:true,passwordChange:true,aiQuota:true}))
 }

@@ -138,7 +138,11 @@ export async function updateProfile(
 }
 
 export async function updatePassword(currentPassword: string, newPassword: string): Promise<void> {
-  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') throw new BackendError('El cambio de contraseña aún no está habilitado en la migración.',503)
+  if(import.meta.env?.VITE_CONTROL_G_BACKEND==='native') {
+    const {nativeRequest}=await import('./native-client')
+    await nativeRequest('/api/v1/auth/password','POST',{currentPassword,newPassword})
+    return
+  }
   const { data: current, error: currentError } = await supabase.auth.getUser()
   const email = current.user?.email
   if (currentError || !email) throw mapAuthError(currentError || new Error('No existe una sesión activa.'))

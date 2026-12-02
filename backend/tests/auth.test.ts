@@ -19,6 +19,11 @@ async function fixture(config: { mfa?: boolean; ready?: boolean; production?: bo
     session: async digest => { const saved = sessions.get(digest.toString('hex')); return saved && saved.expiresAt > new Date() && saved.accountId === sample.id ? sample : null },
     revokeSession: async digest => { sessions.delete(digest.toString('hex')) },
     ready: async () => config.ready ?? true,
+    changePassword:async(digest,oldHash,newHash)=>{
+      if(!sessions.has(digest.toString('hex'))||account.passwordHash!==oldHash) return false
+      account.passwordHash=newHash
+      return true
+    },
   }
   const app = await createApp({auth,field:{assignedForms:async()=>[{id:'assigned-fixture'}]},origin,production:config.production??true})
   return { app, sessions }
@@ -51,6 +56,19 @@ test('invalid credentials return a generic response', async t => {
   assert.equal(first.statusCode, 401)
   assert.equal(second.statusCode, 401)
   assert.deepEqual(first.json(), second.json())
+})
+
+test('password change requires a session, current credentials, and a new strong password',async t=>{
+  const {app}=await fixture()
+  t.after(()=>app.close())
+  const login=await app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin},payload:{email:sample.email,password}})
+  const cookie=cookieHeader(login.headers['set-cookie'])
+  const change=(currentPassword:string,newPassword:string)=>app.inject({method:'POST',url:'/api/v1/auth/password',headers:{origin,cookie},payload:{currentPassword,newPassword}})
+  assert.equal((await change('Wrong password','Synthetic-new-password!2026')).statusCode,401)
+  assert.equal((await change(password,'short')).statusCode,422)
+  assert.equal((await change(password,'Synthetic-new-password!2026')).statusCode,204)
+  assert.equal((await app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin},payload:{email:sample.email,password}})).statusCode,401)
+  assert.equal((await app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin},payload:{email:sample.email,password:'Synthetic-new-password!2026'}})).statusCode,200)
 })
 
 test('MFA-protected account cannot obtain a password-only session', async t => {

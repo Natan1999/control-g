@@ -62,6 +62,10 @@ async function run() {
     if(!territorialGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/010_territorial_catalog_native.sql',import.meta.url),'utf8'))
     const assignmentGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.mutate_assignment(bytea,jsonb)') IS NOT NULL AS installed")
     if(!assignmentGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/011_assignment_mutations.sql',import.meta.url),'utf8'))
+    const passwordGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.change_own_password(bytea,text,text)') IS NOT NULL AS installed")
+    if(!passwordGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/012_native_password_change.sql',import.meta.url),'utf8'))
+    const aiGuard=await db.query<{installed:boolean}>("SELECT to_regprocedure('control_auth.reserve_form_ai(bytea,text)') IS NOT NULL AS installed")
+    if(!aiGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/013_native_ai_quota.sql',import.meta.url),'utf8'))
     await importRestoredEvidence(db)
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
@@ -82,6 +86,8 @@ async function run() {
       GRANT EXECUTE ON FUNCTION control_auth.provision_organization(bytea,uuid,jsonb,jsonb,jsonb),control_auth.create_team_account(bytea,text,text,text,text,text) TO control_g_runtime;
       GRANT EXECUTE ON FUNCTION control_auth.territorial_catalog(bytea,text,integer,integer,text) TO control_g_runtime;
       GRANT EXECUTE ON FUNCTION control_auth.mutate_assignment(bytea,jsonb) TO control_g_runtime;
+      GRANT EXECUTE ON FUNCTION control_auth.change_own_password(bytea,text,text) TO control_g_runtime;
+      GRANT EXECUTE ON FUNCTION control_auth.reserve_form_ai(bytea,text) TO control_g_runtime;
       GRANT EXECUTE ON FUNCTION control_auth.assigned_forms(bytea,integer,integer),control_auth.capture_response(bytea,jsonb),control_auth.responses_for_session(bytea,integer,integer),control_auth.profile_for_session(bytea),control_auth.field_package(bytea),control_auth.response_overview(bytea),control_auth.review_response(bytea,text,text,text),control_auth.read_native_evidence(bytea,text,text) TO control_g_runtime;`)
     const factors=await db.query<{id:string;user_id:string;factor_type:string;secret:string}>(`SELECT id,user_id,factor_type::text,secret FROM auth.mfa_factors WHERE status='verified' ORDER BY id`)
     for(const f of factors.rows) {

@@ -3,11 +3,13 @@ import cookie from '@fastify/cookie'
 import helmet from '@fastify/helmet'
 import rateLimit from '@fastify/rate-limit'
 import { z } from 'zod'
+import { hash } from 'bcryptjs'
 import { checkPassword, hashToken, newToken, validToken, type AuthRepository, type LoginAccount } from './auth.js'
 import type { FieldRepository } from './field.js'
 import { captureSchema } from './capture.js'
 import { provisionInput,teamAccountInput } from './organization.js'
 import { assignmentInput } from './assignments.js'
+import type { NativeAiService } from './ai.js'
 
 const credentials = z.object({
   email: z.string().trim().email().max(320).transform(value => value.toLowerCase()),
@@ -15,7 +17,7 @@ const credentials = z.object({
   code: z.string().regex(/^\d{6}$/).optional(),
 }).strict()
 
-export async function createApp(options: { auth: AuthRepository; field?: FieldRepository; origin: string; production: boolean }) {
+export async function createApp(options: { auth: AuthRepository; field?: FieldRepository; ai?: NativeAiService; origin: string; production: boolean }) {
   const app = Fastify({
     bodyLimit: 16 * 1024,
     requestTimeout: 15000,
@@ -84,6 +86,47 @@ export async function createApp(options: { auth: AuthRepository; field?: FieldRe
     reply.clearCookie(cookieName, cookieOptions)
     return reply.code(204).send()
   })
+  if(options.auth.changePassword) app.post('/api/v1/auth/password',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{
+    const token=request.cookies[cookieName]
+    if(!validToken(token)) return reply.code(401).send({error:'Sesión no válida'})
+    const digest=hashToken(token),actor=await options.auth.session(digest)
+    if(!actor) return reply.code(401).send({error:'Sesión no válida'})
+    const input=z.object({currentPassword:z.string().min(1).max(72).refine(x=>Buffer.byteLength(x,'utf8')<=72),newPassword:z.string().min(12).max(72).refine(x=>Buffer.byteLength(x,'utf8')<=72)}).strict().refine(x=>x.currentPassword!==x.newPassword).safeParse(request.body)
+    if(!input.success) return reply.code(422).send({error:'Elige una contraseña nueva de al menos 12 caracteres.'})
+    const account=await options.auth.account(actor.email)
+    if(!account||account.id!==actor.id||!await checkPassword(account,input.data.currentPassword)) return reply.code(401).send({error:'Contraseña actual incorrecta'})
+    if(!await options.auth.changePassword!(digest,account.passwordHash,await hash(input.data.newPassword,12))) return reply.code(409).send({error:'La contraseña no pudo cambiarse; vuelve a iniciar sesión.'})
+    return reply.code(204).send()
+  })
+  if(options.ai) {
+    const ai=options.ai
+    app.route({method:['GET','POST'],url:'/api/v1/forms/ai',bodyLimit:60000,config:{rateLimit:{max:12,timeWindow:'1 minute'}},handler:async(request,reply)=>{
+      const fail=(code:string,status:number)=>reply.code(status).send({ok:false,code,error:ai.message(code)})
+      reply.header('X-Robots-Tag','noindex, nofollow, noarchive')
+      const token=request.cookies[cookieName]
+      if(!validToken(token)) return fail('AUTH_REQUIRED',401)
+      const digest=hashToken(token),actor=await options.auth.session(digest)
+      if(!actor) return fail('AUTH_INVALID',401)
+      if(!['admin','coordinator'].includes(actor.role)) return fail('FORBIDDEN',403)
+      if(request.method==='GET') return {ok:true,providers:ai.providers()}
+      const parsed=ai.parse(request.body)
+      if(!parsed.success) return fail('INPUT_INVALID',400)
+      const input=parsed.data
+      if(actor.role==='coordinator'&&actor.entityId!==input.entityId) return fail('ENTITY_FORBIDDEN',403)
+      if(!ai.providers().includes(input.provider)) return fail('PROVIDER_NOT_CONFIGURED',503)
+      let release:(()=>void)|undefined
+      try {
+        release=ai.reserveLocal(actor.id)
+        if(!await ai.reserveQuota(digest,input.entityId)) return fail('ENTITY_FORBIDDEN',403)
+        return {ok:true,...await ai.generate(input)}
+      } catch(error) {
+        const code=typeof error==='object'&&error&&'code'in error?String(error.code):'AI_UNAVAILABLE'
+        const status=typeof error==='object'&&error&&'status'in error?Number(error.status):502
+        if(status===429) reply.header('Retry-After','60')
+        return fail(code,[400,403,429,502,503].includes(status)?status:502)
+      } finally { release?.() }
+    }})
+  }
   if (options.field) {
     const field=options.field
     const pagination=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),offset:z.coerce.number().int().min(0).max(100000).default(0)}).strict()
