@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'com.drandigital.controlg',
   appName: 'Control G',
-  webDir: process.env.CONTROL_G_NATIVE_QA === 'true' ? 'tmp/native-qa-dist' : 'dist',
+  webDir: 'dist',
   server: {
     androidScheme: 'https',
     cleartext: false,
@@ -32,5 +32,9 @@ const config: CapacitorConfig = {
     webContentsDebuggingEnabled: false,
   },
 };
+
+// The QA build uses a separate asset directory; the production package keeps
+// the original webDir and WebView origin unchanged.
+if (process.env.CONTROL_G_NATIVE_QA === 'true') config.webDir = 'tmp/native-qa-dist';
 
 export default config;
