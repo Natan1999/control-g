@@ -8,6 +8,10 @@ if [ "$control_g_build_mode" != debug ] && [ "$control_g_build_mode" != release 
   exit 1
 fi
 if [ "$control_g_build_mode" = release ]; then
+  if [ "${CONTROL_G_NATIVE_QA:-false}" = true ] || [ "${VITE_CONTROL_G_NATIVE_QA:-false}" = true ]; then
+    echo 'El modo de prueba local no puede generar un release.' >&2
+    exit 1
+  fi
   for control_g_signing_var in CONTROL_G_ANDROID_KEYSTORE CONTROL_G_ANDROID_KEY_ALIAS CONTROL_G_ANDROID_STORE_PASSWORD CONTROL_G_ANDROID_KEY_PASSWORD; do
     if [ -z "${!control_g_signing_var:-}" ]; then
       echo "Falta ${control_g_signing_var}; no se genera una aplicación sin firma de publicación." >&2

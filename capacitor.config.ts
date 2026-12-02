@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'com.drandigital.controlg',
   appName: 'Control G',
-  webDir: 'dist',
+  webDir: process.env.CONTROL_G_NATIVE_QA === 'true' ? 'tmp/native-qa-dist' : 'dist',
   server: {
     androidScheme: 'https',
     cleartext: false,

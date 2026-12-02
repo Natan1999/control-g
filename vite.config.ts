@@ -4,6 +4,7 @@ import path from 'path'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const isNativeBuild = process.env.VITE_NATIVE_BUILD === 'true'
+if(process.env.VITE_CONTROL_G_NATIVE_QA==='true' && (!isNativeBuild||process.env.CONTROL_G_NATIVE_QA!=='true')) throw new Error('El transporte HTTP de ensayo solo puede compilarse en el APK local aislado.')
 
 export default defineConfig({
   plugins: [

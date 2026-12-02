@@ -5,6 +5,7 @@ import type { LocalFormResponse, LocalMedia } from './dexie-db'
 // incomplete backend or fall back to Supabase after a native write.
 export const useNativeBackend = import.meta.env?.VITE_CONTROL_G_BACKEND === 'native'
 const url = import.meta.env?.VITE_CONTROL_G_NATIVE_API_URL || ''
+const localQa=import.meta.env?.VITE_CONTROL_G_NATIVE_QA==='true'&&url==='http://127.0.0.1:8765'
 
 export class NativeApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name='NativeApiError' }
@@ -14,7 +15,7 @@ export async function nativeRequest<T>(path: string, method: 'GET'|'POST'='GET',
   if(!path.startsWith('/api/v1/')||path.includes('..')||path.includes('//')) throw new Error('Ruta de API no válida.')
   let status: number, data: any
   if(Capacitor.isNativePlatform()) {
-    if(!url || !/^https:\/\/[^/]+$/.test(url)) throw new Error('Configura un origen HTTPS para la API propia.')
+    if(!localQa&&(!url || !/^https:\/\/[^/]+$/.test(url))) throw new Error('Configura un origen HTTPS para la API propia.')
     // Android uses its platform-managed HTTPS cookie jar. Keep the installed
     // WebView origin unchanged so the existing IndexedDB outbox survives.
     const response=await CapacitorHttp.request({url:`${url}${path}`,method,headers:{Origin:new URL(url).origin,'Content-Type':'application/json'},data:body,disableRedirects:true,connectTimeout:15000,readTimeout:60000,responseType:'json'})
