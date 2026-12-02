@@ -50,6 +50,8 @@ async function run() {
     if(!reviewGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/004_review_evidence.sql',import.meta.url),'utf8'))
     const legacyEvidenceGuard=await db.query<{installed:boolean}>("SELECT to_regclass('control_auth.legacy_evidence_bytes') IS NOT NULL AS installed")
     if(!legacyEvidenceGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/005_legacy_evidence.sql',import.meta.url),'utf8'))
+    const privilegeGuard=await db.query<{installed:boolean}>("SELECT to_regclass('control_auth.restored_privilege_lock') IS NOT NULL AS installed")
+    if(!privilegeGuard.rows[0]?.installed) await db.query(await readFile(new URL('../../migrations/006_restrict_restored_privileges.sql',import.meta.url),'utf8'))
     await importRestoredEvidence(db)
     await db.query('BEGIN')
     const role=await db.query<{exists:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='control_g_runtime') AS exists`)
@@ -86,6 +88,8 @@ async function run() {
     try {
       const permissions=await runtime.query<{safe:boolean;ready:boolean}>(`SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND NOT has_schema_privilege(current_user,n.oid,'USAGE') AND NOT has_table_privilege(current_user,c.oid,'SELECT') AS safe,(data_verified AND files_verified AND authorization_verified AND client_compatibility_verified) AS ready FROM pg_roles r CROSS JOIN control_auth.migration_gate g CROSS JOIN pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid AND c.relname='users' WHERE r.rolname=current_user AND g.singleton AND n.nspname='auth'`)
       if(!permissions.rows[0]?.safe||permissions.rows[0].ready) throw new Error('Runtime permissions or migration gate unsafe')
+      const isolation=await runtime.query<{isolated:boolean}>(`SELECT coalesce(bool_and(not has_schema_privilege(current_user,oid,'USAGE')),false) AS isolated FROM pg_namespace WHERE nspname IN ('public','auth','storage','extensions')`)
+      if(!isolation.rows[0]?.isolated) throw new Error('Runtime can access a restored legacy schema')
       const count=await runtime.query<{count:string}>('SELECT count(*)::text AS count FROM control_auth.active_accounts')
       if(count.rows[0]?.count!==totals.rows[0]?.accounts) throw new Error('Runtime account count mismatch')
       console.log(JSON.stringify({accounts:count.rows[0]?.count,encryptedFactors:factors.rowCount,sourceDetached:true,productionReady:false,status:'native_rehearsal_initialized'}))
