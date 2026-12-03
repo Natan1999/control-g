@@ -1,6 +1,16 @@
 # Control G · Migración a backend propio
 
-## Estado observado (2 de diciembre de 2026)
+## Retirada de Supabase autorizada (2 de diciembre de 2026, hora de Colombia)
+
+Nathan autorizó retirar la instancia aun cuando el reemplazo funcional todavía no está completo, dado que no hay clientes activos. No se autorizó perder registros. Antes de la retirada se cotejaron los recuentos de ambas bases: **4 entidades, 18 cuentas, 18 perfiles, 14 formularios, 627 respuestas, 384 familias, 4 objetos de Storage y un factor MFA**. Se generó un nuevo `pg_dump` completo y se comprobó con `pg_restore --list` y SHA-256. Se desactivó el autodespliegue de la instancia de origen y se detuvieron sus 13 contenedores; PostgreSQL terminó con código 0 y se verificó su estado de apagado limpio antes de archivar el clúster.
+
+El respaldo final se guardó dentro del volumen externo independiente `control-g-native-migration-archive-20261202`, directorio `/archive/retirement-20261202.TsDQqA`, con permisos de directorio 0700 y archivos 0600. Contiene `source.dump`, `storage.tar`, `source-files.tar` (copia física del árbol del servicio detenido), `db-config.tar`, `archive.sha256` y `VERIFIED`. El trabajo validó los cuatro archivos y los cuatro objetos de Storage; un segundo trabajo, sin montajes del origen y con el archivo montado en solo lectura, verificó de nuevo el manifiesto y el volcado. El volumen permanece en el mismo servidor (aprox. 8,988 GB según Dokploy), separado de los datos operativos del backend nuevo. Sigue siendo recomendable respaldarlo fuera del servidor antes de una eventual pérdida del host.
+
+Con confirmación explícita del usuario, Dokploy eliminó `supabase Control G` (`produccin-supabase-yqio0g`) con la opción de eliminar sus volúmenes asociada. El inventario Docker, filtrado por ese nombre, devolvió cero contenedores y cero volúmenes nombrados. Se verificaron los cinco volúmenes del backend propio y el respaldo preservado. El comprobador de respaldo quedó como trabajo terminado con montaje de solo lectura, sin dependencias del origen y sin puertos. PostgreSQL, API y frontend propios siguieron saludables; la consulta posterior a la retirada devolvió los mismos recuentos y confirmó `INDEPENDENT_ARCHIVE_PRESENT`. No se eliminaron otros servicios ni se ejecutó una limpieza global de Docker. La desaparición de los archivos bind-mount del directorio host original no se comprobó de forma independiente mediante una consola del host.
+
+**Estado actual:** la instancia Supabase de Control G ya no existe en Dokploy. El acceso público aún requiere completar los contratos restantes y configurar el frontend/APK y el dominio con el backend propio. El gate de producción se mantiene cerrado deliberadamente; esta retirada anticipada no constituye una aprobación de equivalencia funcional ni la publicación final de Android.
+
+## Estado inicial observado (2 de diciembre de 2026, antes de la retirada)
 
 Origen identificado en Dokploy: proyecto **Producción / production**, servicio **supabase Control G**, nombre de Compose `produccin-supabase-yqio0g`. El servicio `supabase inngenios.co` es distinto y queda fuera del alcance. No se ha detenido, reconfigurado ni eliminado ningún contenedor ni volumen.
 
